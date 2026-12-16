@@ -121,3 +121,25 @@ func TestXdcGasLimit_ApothemDynamicGasLimitBlock(t *testing.T) {
 		t.Errorf("at 83,600,000: gas limit = %d, want CalcGasLimit %d", got, want)
 	}
 }
+
+// #2371: an Apothem validator started with default flags (GasCeil = the
+// upstream 60M default) must hold the live 420M plateau after
+// DynamicGasLimitBlock, not step down toward 60M (the #952 halt pattern).
+// An explicit ceiling is still honoured.
+func TestXdcGasLimit_ApothemDefaultCeilHoldsPlateau(t *testing.T) {
+	gl := func(ceil uint64) uint64 {
+		w := &XdcWorker{miner: &Miner{
+			config:      &Config{GasCeil: ceil},
+			chainConfig: params.XDCApothemChainConfig,
+		}}
+		return w.xdcGasLimit(&types.Header{Number: big.NewInt(86_706_607), GasLimit: params.XDCBlockGasLimit})
+	}
+	for _, ceil := range []uint64{0, DefaultConfig.GasCeil} {
+		if got := gl(ceil); got != params.XDCBlockGasLimit {
+			t.Errorf("GasCeil %d: gas limit = %d, want %d", ceil, got, params.XDCBlockGasLimit)
+		}
+	}
+	if got := gl(100_000_000); got >= params.XDCBlockGasLimit {
+		t.Errorf("explicit GasCeil 100M: gas limit = %d, want a step below 420M", got)
+	}
+}

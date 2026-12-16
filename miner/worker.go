@@ -739,6 +739,22 @@ func (miner *Miner) commitTransactions(ctx context.Context, env *environment, pl
 	return nil
 }
 
+// minerMinTip returns the tip floor for pending-tx selection. On XDC,
+// --miner.gasprice is a floor on the total gas price, so the tip floor is
+// max(gasPrice - baseFee, 0) as in XDPoSChain pendingMinTipForHeader; a tx
+// that pays exactly the base fee is included (#2359). Other chains keep the
+// upstream meaning (gasPrice is the tip floor).
+func minerMinTip(cfg *params.ChainConfig, gasPrice, baseFee *big.Int) *big.Int {
+	if !cfg.IsXDC() || baseFee == nil || gasPrice == nil {
+		return gasPrice
+	}
+	tip := new(big.Int).Sub(gasPrice, baseFee)
+	if tip.Sign() < 0 {
+		return new(big.Int)
+	}
+	return tip
+}
+
 // fillTransactions retrieves the pending transactions from the txpool and fills them
 // into the given sealing block. The transaction selection and ordering strategy can
 // be customized with the plugin in the future.
@@ -751,6 +767,7 @@ func (miner *Miner) fillTransactions(ctx context.Context, interrupt *atomic.Int3
 	prio := miner.prio
 	miner.confMu.RUnlock()
 
+	tip = minerMinTip(miner.chainConfig, tip, env.header.BaseFee)
 	// Retrieve the pending transactions pre-filtered by the 1559/4844 dynamic fees
 	filter := txpool.PendingFilter{
 		MinTip: uint256.MustFromBig(tip),
