@@ -546,9 +546,11 @@ func (miner *Miner) applyTransaction(ctx context.Context, env *environment, tx *
 		}
 	}
 	if err != nil {
-		// A signing tx finalises the state before its nonce check, which drops
-		// every snapshot, and changes nothing when the check fails. Reverting
-		// to snap would panic ("revision id 0 cannot be reverted").
+		// A failed signing tx returns before it finalises the state, so it
+		// changes nothing and there is nothing to revert. Its success path
+		// finalises the state, which drops every snapshot, so reverting to
+		// snap is never safe for this route ("revision id 0 cannot be
+		// reverted").
 		if route != core.TxRouteSign {
 			env.state.RevertToSnapshot(snap)
 		}
