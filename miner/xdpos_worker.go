@@ -321,6 +321,12 @@ func (w *XdcWorker) xdcGasLimit(parent *types.Header) uint64 {
 		w.miner.confMu.RLock()
 		ceil := w.miner.config.GasCeil
 		w.miner.confMu.RUnlock()
+		// The upstream default ceiling (60M) is never an XDC target: on Apothem
+		// it would step the gas limit down from 420M every block (#952, #2371).
+		// Without an explicit --miner.gaslimit, hold the 420M plateau.
+		if ceil == 0 || ceil == DefaultConfig.GasCeil {
+			ceil = params.XDCBlockGasLimit
+		}
 		if cfg.IsDynamicGasLimit(new(big.Int).Add(parent.Number, common.Big1)) {
 			return core.CalcGasLimit(parent.GasLimit, ceil)
 		}

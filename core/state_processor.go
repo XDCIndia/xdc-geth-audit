@@ -911,12 +911,16 @@ func RouteTransaction(config *params.ChainConfig, blockNumber *big.Int, tx *type
 // gas counter at this index; passed by Process() from gp.CumulativeUsed().
 // usedGas is NOT modified (signing txs consume zero gas). Refs #740/#742.
 func ApplySigningTransaction(config *params.ChainConfig, statedb *state.StateDB, blockNumber *big.Int, blockHash common.Hash, tx *types.Transaction, cumulativeGasUsed uint64) (*types.Receipt, error) {
-	var root []byte
-	if config.IsByzantium(blockNumber) {
-		statedb.Finalise(params.Rules{IsEIP158: true})
-	} else {
-		root = statedb.IntermediateRoot(params.Rules{IsEIP158: config.IsEIP158(blockNumber)}).Bytes()
-	}
+	// Check the sender and nonce before finalising the state. The legacy
+	// Finalise below clears the journal without recording the pending
+	// mutations in the block access list, so a signing tx that fails here
+	// after it has finalised drops the nonce change of an earlier signing tx
+	// from the BAL while keeping it in the state. A builder that tries a stale
+	// signing tx after a valid one then seals a BAL hash that its own import,
+	// which never sees the stale tx, rejects (net2040 halt at 1,193,551).
+	// On success the order does not change the result: the pending mutations
+	// at this point come from finalised system calls or earlier signing txs,
+	// and finalising does not change the sender nonce.
 	from, err := types.Sender(types.MakeSigner(config, blockNumber, 0), tx)
 	if err != nil {
 		return nil, err
@@ -927,6 +931,12 @@ func ApplySigningTransaction(config *params.ChainConfig, statedb *state.StateDB,
 	}
 	if tx.Nonce() > nonce {
 		return nil, fmt.Errorf("%w: signing tx nonce %d, state %d", ErrNonceTooHigh, tx.Nonce(), nonce)
+	}
+	var root []byte
+	if config.IsByzantium(blockNumber) {
+		statedb.Finalise(params.Rules{IsEIP158: true})
+	} else {
+		root = statedb.IntermediateRoot(params.Rules{IsEIP158: config.IsEIP158(blockNumber)}).Bytes()
 	}
 	statedb.SetNonce(from, nonce+1, tracing.NonceChangeUnspecified)
 

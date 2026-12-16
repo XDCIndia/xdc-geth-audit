@@ -3115,6 +3115,11 @@ func (s *xdcSyncer) fullSyncOnce() {
 			if bad, recheckErr := v2E.RecheckDeferredSwitches(s.handler.chain); bad != nil {
 				log.Error("xdcSyncer: XDC-10 recheck: forged epoch-switch header detected, rolling back",
 					"block", bad.Number.Uint64(), "hash", bad.Hash(), "err", recheckErr)
+				// #2374: gate mining immediately — the node accepted a header that
+				// strict peers reject. Set XdcForkRecovering so the miner does not
+				// seal on the rolled-back chain until a clean import clears the flag.
+				core.XdcForkRecovering.Store(true)
+				core.XdcLastForkRollbackUnix.Store(time.Now().Unix())
 				if setHeadErr := s.handler.chain.SetHead(bad.Number.Uint64() - 1); setHeadErr != nil {
 					log.Error("xdcSyncer: XDC-10 SetHead failed after forged header",
 						"target", bad.Number.Uint64()-1, "err", setHeadErr)

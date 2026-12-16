@@ -9,100 +9,125 @@
 // Package web3ext contains XDPoS-specific web3 extensions.
 package web3ext
 
-// XDPoSJs contains the XDPoS consensus web3 JavaScript extensions
+// XDPoSJs is the console module for the XDPoS namespace. Names are
+// case-sensitive and must match the runtime namespace "XDPoS"
+// (consensus/XDPoS/xdpos.go APIs); the Modules key is the same string (#2367).
 const XDPoSJs = `
 web3._extend({
-	property: 'xdpos',
+	property: 'XDPoS',
 	methods: [
 		new web3._extend.Method({
 			name: 'getSnapshot',
-			call: 'xdpos_getSnapshot',
+			call: 'XDPoS_getSnapshot',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
 			name: 'getSnapshotAtHash',
-			call: 'xdpos_getSnapshotAtHash',
+			call: 'XDPoS_getSnapshotAtHash',
 			params: 1
 		}),
 		new web3._extend.Method({
 			name: 'getSigners',
-			call: 'xdpos_getSigners',
+			call: 'XDPoS_getSigners',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
 			name: 'getSignersAtHash',
-			call: 'xdpos_getSignersAtHash',
+			call: 'XDPoS_getSignersAtHash',
 			params: 1
 		}),
 		new web3._extend.Method({
 			name: 'getMasternodes',
-			call: 'xdpos_getMasternodes',
+			call: 'XDPoS_getMasternodes',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
 			name: 'getCandidates',
-			call: 'xdpos_getCandidates',
+			call: 'XDPoS_getCandidates',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
+			name: 'getV2BlockByNumber',
+			call: 'XDPoS_getV2BlockByNumber',
+			params: 1,
+			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+		}),
+		new web3._extend.Method({
+			name: 'getV2BlockByHash',
+			call: 'XDPoS_getV2BlockByHash',
+			params: 1
+		}),
+		new web3._extend.Method({
+			name: 'getMasternodesByNumber',
+			call: 'XDPoS_getMasternodesByNumber',
+			params: 1,
+			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+		}),
+		new web3._extend.Method({
+			name: 'getLatestPoolStatus',
+			call: 'XDPoS_getLatestPoolStatus'
+		}),
+		new web3._extend.Method({
+			name: 'getMissedRoundsInEpochByBlockNum',
+			call: 'XDPoS_getMissedRoundsInEpochByBlockNum',
+			params: 1,
+			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+		}),
+		new web3._extend.Method({
+			name: 'getEpochNumbersBetween',
+			call: 'XDPoS_getEpochNumbersBetween',
+			params: 2,
+			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, web3._extend.formatters.inputBlockNumberFormatter]
+		}),
+		new web3._extend.Method({
+			name: 'getBlockInfoByEpochNum',
+			call: 'XDPoS_getBlockInfoByEpochNum',
+			params: 1
+		}),
+		new web3._extend.Method({
+			name: 'getRewardByAccount',
+			call: 'XDPoS_getRewardByAccount',
+			params: 3,
+			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter, web3._extend.formatters.inputBlockNumberFormatter]
+		}),
+		new web3._extend.Method({
+			name: 'getPqSchedule',
+			call: 'XDPoS_getPqSchedule'
+		}),
+		new web3._extend.Method({
 			name: 'propose',
-			call: 'xdpos_propose',
+			call: 'XDPoS_propose',
 			params: 2
 		}),
 		new web3._extend.Method({
 			name: 'discard',
-			call: 'xdpos_discard',
+			call: 'XDPoS_discard',
 			params: 1
-		}),
+		})
 	],
 	properties: [
 		new web3._extend.Property({
-			name: 'proposals',
-			getter: 'xdpos_proposals'
+			name: 'networkInformation',
+			getter: 'XDPoS_networkInformation'
 		}),
+		new web3._extend.Property({
+			name: 'proposals',
+			getter: 'XDPoS_proposals'
+		})
 	]
 });
 `
 
-// XDCJs contains the XDC-specific web3 JavaScript extensions
+// XDCJs is the console module for the "xdc" namespace (eth/backend.go). It
+// lists only the XDC methods of internal/ethapi/api_xdc.go.
 const XDCJs = `
 web3._extend({
 	property: 'xdc',
 	methods: [
-		new web3._extend.Method({
-			name: 'getMasternodes',
-			call: 'xdc_getMasternodes',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getMasternodesByNumber',
-			call: 'xdc_getMasternodesByNumber',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getCandidates',
-			call: 'xdc_getCandidates',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getCandidateOwner',
-			call: 'xdc_getCandidateOwner',
-			params: 2,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null]
-		}),
-		new web3._extend.Method({
-			name: 'getCandidateCap',
-			call: 'xdc_getCandidateCap',
-			params: 2,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null]
-		}),
 		new web3._extend.Method({
 			name: 'getBlockSignersByNumber',
 			call: 'xdc_getBlockSignersByNumber',
@@ -115,60 +140,25 @@ web3._extend({
 			params: 1
 		}),
 		new web3._extend.Method({
-			name: 'getEpoch',
-			call: 'xdc_getEpoch',
+			name: 'getBlockFinalityByNumber',
+			call: 'xdc_getBlockFinalityByNumber',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getCurrentEpoch',
-			call: 'xdc_getCurrentEpoch',
-			params: 0
+			name: 'getBlockFinalityByHash',
+			call: 'xdc_getBlockFinalityByHash',
+			params: 1
 		}),
 		new web3._extend.Method({
-			name: 'getReward',
-			call: 'xdc_getReward',
+			name: 'getMasternodes',
+			call: 'xdc_getMasternodes',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getPenalized',
-			call: 'xdc_getPenalized',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'networkInformation',
-			call: 'xdc_networkInformation',
-			params: 0
-		}),
-		new web3._extend.Method({
-			name: 'getStakeBalance',
-			call: 'xdc_getStakeBalance',
-			params: 2,
-			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getVoterBalance',
-			call: 'xdc_getVoterBalance',
-			params: 3,
-			inputFormatter: [null, null, web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getVoterCap',
-			call: 'xdc_getVoterCap',
-			params: 3,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null, null]
-		}),
-		new web3._extend.Method({
-			name: 'getVoters',
-			call: 'xdc_getVoters',
-			params: 2,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null]
-		}),
-		new web3._extend.Method({
-			name: 'getOwnerCount',
-			call: 'xdc_getOwnerCount',
+			name: 'getCandidates',
+			call: 'xdc_getCandidates',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
@@ -176,210 +166,43 @@ web3._extend({
 			name: 'getCandidateStatus',
 			call: 'xdc_getCandidateStatus',
 			params: 2,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null]
+			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getMaxCapacity',
-			call: 'xdc_getMaxCapacity',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+			name: 'getRewardByHash',
+			call: 'xdc_getRewardByHash',
+			params: 1
 		}),
 		new web3._extend.Method({
-			name: 'getMinCapacity',
-			call: 'xdc_getMinCapacity',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+			name: 'getTransactionAndReceiptProof',
+			call: 'xdc_getTransactionAndReceiptProof',
+			params: 1
 		}),
 		new web3._extend.Method({
-			name: 'getKYC',
-			call: 'xdc_getKYC',
+			name: 'getAccountInfo',
+			call: 'xdc_getAccountInfo',
 			params: 2,
 			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getLatestKYC',
-			call: 'xdc_getLatestKYC',
-			params: 2,
-			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getV2Block',
-			call: 'xdc_getV2Block',
+			name: 'getCheckpointFromEpoch',
+			call: 'xdc_getCheckpointFromEpoch',
 			params: 1,
 			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getMasternodeStatusByNumber',
-			call: 'xdc_getMasternodeStatusByNumber',
-			params: 2,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter, null]
+			name: 'getStakerROI',
+			call: 'xdc_getStakerROI'
 		}),
 		new web3._extend.Method({
-			name: 'getMissedRoundsInEpochByBlockNum',
-			call: 'xdc_getMissedRoundsInEpochByBlockNum',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
+			name: 'getStakerROIMasternode',
+			call: 'xdc_getStakerROIMasternode',
+			params: 1
 		}),
 		new web3._extend.Method({
-			name: 'getRoundInfo',
-			call: 'xdc_getRoundInfo',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-		new web3._extend.Method({
-			name: 'getEpochInfo',
-			call: 'xdc_getEpochInfo',
-			params: 1,
-			inputFormatter: [web3._extend.formatters.inputBlockNumberFormatter]
-		}),
-	],
-	properties: [
-		new web3._extend.Property({
-			name: 'epochSize',
-			getter: 'xdc_epochSize'
-		}),
-		new web3._extend.Property({
-			name: 'gapSize',
-			getter: 'xdc_gapSize'
-		}),
-		new web3._extend.Property({
-			name: 'masternodeCount',
-			getter: 'xdc_masternodeCount'
-		}),
+			name: 'getStateHealStatus',
+			call: 'xdc_getStateHealStatus'
+		})
 	]
 });
 `
-
-// XDCxJs contains the XDCx DEX specific web3 JavaScript extensions
-const XDCxJs = `
-web3._extend({
-	property: 'XDCx',
-	methods: [
-		new web3._extend.Method({
-			name: 'getOrderById',
-			call: 'XDCx_getOrderById',
-			params: 3,
-			inputFormatter: [null, null, null]
-		}),
-		new web3._extend.Method({
-			name: 'getOrderCount',
-			call: 'XDCx_getOrderCount',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'getBestBid',
-			call: 'XDCx_getBestBid',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getBestAsk',
-			call: 'XDCx_getBestAsk',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getPriceAtDepth',
-			call: 'XDCx_getPriceAtDepth',
-			params: 3
-		}),
-		new web3._extend.Method({
-			name: 'getBidsTree',
-			call: 'XDCx_getBidsTree',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getAsksTree',
-			call: 'XDCx_getAsksTree',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getOrderNonce',
-			call: 'XDCx_getOrderNonce',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'getTradingState',
-			call: 'XDCx_getTradingState',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getLiquidationPrice',
-			call: 'XDCx_getLiquidationPrice',
-			params: 3
-		}),
-		new web3._extend.Method({
-			name: 'getLendingOrderCount',
-			call: 'XDCx_getLendingOrderCount',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'getBorrowingOrderCount',
-			call: 'XDCx_getBorrowingOrderCount',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'getInvestingOrderCount',
-			call: 'XDCx_getInvestingOrderCount',
-			params: 1
-		}),
-		new web3._extend.Method({
-			name: 'getLendingTradeCount',
-			call: 'XDCx_getLendingTradeCount',
-			params: 1
-		}),
-	]
-});
-`
-
-// XDCLendingJs contains lending-specific web3 JavaScript extensions
-const XDCLendingJs = `
-web3._extend({
-	property: 'XDCLending',
-	methods: [
-		new web3._extend.Method({
-			name: 'getLendingState',
-			call: 'XDCLending_getLendingState',
-			params: 2
-		}),
-		new web3._extend.Method({
-			name: 'getLendingOrderById',
-			call: 'XDCLending_getLendingOrderById',
-			params: 4
-		}),
-		new web3._extend.Method({
-			name: 'getInvestingById',
-			call: 'XDCLending_getInvestingById',
-			params: 4
-		}),
-		new web3._extend.Method({
-			name: 'getBorrowingById',
-			call: 'XDCLending_getBorrowingById',
-			params: 4
-		}),
-		new web3._extend.Method({
-			name: 'getLendingTradeById',
-			call: 'XDCLending_getLendingTradeById',
-			params: 3
-		}),
-		new web3._extend.Method({
-			name: 'getTopBid',
-			call: 'XDCLending_getTopBid',
-			params: 3
-		}),
-		new web3._extend.Method({
-			name: 'getTopAsk',
-			call: 'XDCLending_getTopAsk',
-			params: 3
-		}),
-		new web3._extend.Method({
-			name: 'getLiquidatedTrade',
-			call: 'XDCLending_getLiquidatedTrade',
-			params: 3
-		}),
-	]
-});
-`
-
-// AllXDCModules returns all XDC-specific JavaScript modules
-func AllXDCModules() string {
-	return XDCJs + XDCxJs + XDCLendingJs
-}

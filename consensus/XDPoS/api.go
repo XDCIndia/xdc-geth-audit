@@ -48,7 +48,7 @@ func (api *API) GetSnapshot(number *rpc.BlockNumber) (*Snapshot, error) {
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	return api.xdpos.GetSnapshot(api.chain, header)
+	return api.snapshot(header)
 }
 
 // GetSnapshotAtHash retrieves the state snapshot at a given block hash.
@@ -57,7 +57,7 @@ func (api *API) GetSnapshotAtHash(hash common.Hash) (*Snapshot, error) {
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	return api.xdpos.GetSnapshot(api.chain, header)
+	return api.snapshot(header)
 }
 
 // GetSigners retrieves the list of authorized signers at the specified block.
@@ -71,7 +71,7 @@ func (api *API) GetSigners(number *rpc.BlockNumber) ([]common.Address, error) {
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	snap, err := api.xdpos.GetSnapshot(api.chain, header)
+	snap, err := api.snapshot(header)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +84,7 @@ func (api *API) GetSignersAtHash(hash common.Hash) ([]common.Address, error) {
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	snap, err := api.xdpos.GetSnapshot(api.chain, header)
+	snap, err := api.snapshot(header)
 	if err != nil {
 		return nil, err
 	}
@@ -191,9 +191,38 @@ func (api *API) GetCandidates(number *rpc.BlockNumber) ([]common.Address, error)
 	if header == nil {
 		return nil, errUnknownBlock
 	}
-	snap, err := api.xdpos.GetSnapshot(api.chain, header)
+	snap, err := api.snapshot(header)
 	if err != nil {
 		return nil, err
 	}
 	return snap.GetSigners(), nil
+}
+
+// v2SnapshotSigners is implemented by the V2 engine (engine_v2.SnapshotSigners).
+type v2SnapshotSigners interface {
+	SnapshotSigners(chain consensus.ChainReader, header *types.Header) (uint64, common.Hash, []common.Address, error)
+}
+
+// snapshot returns the snapshot the RPC reports for header. V2 headers use the
+// V2 snapshot (number, hash, candidate set), as XDPoSChain does; the V1 walker
+// does not describe V2 heights (#2366). Recents, Votes and Tally stay empty at
+// V2 heights, as in XDPoSChain.
+func (api *API) snapshot(header *types.Header) (*Snapshot, error) {
+	if api.xdpos.IsV2Block(header) {
+		v2, ok := api.xdpos.EngineV2.(v2SnapshotSigners)
+		cr, crOK := api.chain.(consensus.ChainReader)
+		if !ok || !crOK {
+			return nil, errors.New("XDPoS: V2 snapshot unavailable")
+		}
+		number, hash, signers, err := v2.SnapshotSigners(cr, header)
+		if err != nil {
+			return nil, err
+		}
+		snap := &Snapshot{Number: number, Hash: hash, Signers: make(map[common.Address]struct{}, len(signers))}
+		for _, s := range signers {
+			snap.Signers[s] = struct{}{}
+		}
+		return snap, nil
+	}
+	return api.xdpos.GetSnapshot(api.chain, header)
 }

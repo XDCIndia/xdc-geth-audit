@@ -1049,6 +1049,17 @@ func (x *XDPoS_v2) GetSnapshot(chain consensus.ChainReader, header *types.Header
 	return x.getSnapshot(chain, header.Number.Uint64(), false, nil)
 }
 
+// SnapshotSigners returns the number, hash and candidate list of the V2
+// snapshot that governs header. XDPoS_getSnapshot uses it at V2 heights, as
+// XDPoSChain dispatches GetSnapshot to EngineV2 (#2366).
+func (x *XDPoS_v2) SnapshotSigners(chain consensus.ChainReader, header *types.Header) (uint64, common.Hash, []common.Address, error) {
+	snap, err := x.GetSnapshot(chain, header)
+	if err != nil {
+		return 0, common.Hash{}, nil, err
+	}
+	return snap.Number, snap.Hash, snap.NextEpochCandidates, nil
+}
+
 // getSnapshot retrieves or creates a snapshot.
 // `parents` is an optional ordered slice (oldest→newest) used during bulk-sync
 // header verification when ancestors are not yet committed to the DB. It enables

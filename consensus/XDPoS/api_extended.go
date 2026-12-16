@@ -6,11 +6,13 @@ package XDPoS
 
 import (
 	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"math/big"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -77,16 +79,95 @@ type MessageStatus struct {
 }
 
 // NetworkInfo contains network summary information
+// The capitalised fields are the XDPoSChain NetworkInformation schema
+// (consensus/XDPoS/api.go:61-69), so XDPoSChain consumers work unchanged; the
+// lower-case fields are kept for existing XDC-Geth consumers (#2365).
 type NetworkInfo struct {
 	NetworkId     *big.Int `json:"networkId"`
 	XDCValidators int      `json:"xdcValidators"`
 	Epoch         uint64   `json:"epoch"`
 	V2SwitchBlock *big.Int `json:"v2SwitchBlock,omitempty"`
+
+	ChainNetworkId             *big.Int           `json:"NetworkId"`
+	XDCValidatorAddress        common.Address     `json:"XDCValidatorAddress"`
+	RelayerRegistrationAddress common.Address     `json:"RelayerRegistrationAddress"`
+	XDCXListingAddress         common.Address     `json:"XDCXListingAddress"`
+	XDCZAddress                common.Address     `json:"XDCZAddress"`
+	LendingAddress             common.Address     `json:"LendingAddress"`
+	ConsensusConfigs           params.XDPoSConfig `json:"ConsensusConfigs"`
 }
 
-// AccountRewardResponse contains reward query results
+// AccountRewardResponse contains reward query results. EpochRewards and Total
+// are the XDPoSChain schema (api.go:101-120); Rewards is kept for existing
+// XDC-Geth consumers (#2365).
 type AccountRewardResponse struct {
-	Rewards []AccountEpochReward `json:"rewards"`
+	Rewards      []AccountEpochReward    `json:"rewards"`
+	EpochRewards []XDPoSChainEpochReward `json:"EpochRewards"`
+	Total        XDPoSChainTotalRewards  `json:"Total"`
+}
+
+// XDPoSChainEpochReward is one epoch of XDPoS_getRewardByAccount in the
+// XDPoSChain schema: the account's own node reward and status when it signed
+// as a masternode, protector or observer, and what it paid each holder.
+type XDPoSChainEpochReward struct {
+	EpochBlockNum   uint64
+	Address         common.Address
+	AccountStatus   string
+	AccountReward   *big.Int
+	DelegatedReward map[string]*big.Int
+}
+
+// XDPoSChainTotalRewards sums XDPoSChainEpochReward over the range.
+type XDPoSChainTotalRewards struct {
+	Address              common.Address
+	StartBlockNum        uint64
+	EndBlockNum          uint64
+	TotalAccountReward   *big.Int
+	TotalDelegatedReward map[string]*big.Int
+}
+
+// xdposChainEpochReward reads one reward file the way XDPoSChain
+// getRewardAndStatus does: the first signer table (masternode, protector,
+// observer) that lists the account gives its status, its node reward and its
+// holder table. Files in the legacy layout have no signer tables and give an
+// entry with no status, as in XDPoSChain.
+func xdposChainEpochReward(data []byte, account common.Address, blockNum uint64) XDPoSChainEpochReward {
+	r := XDPoSChainEpochReward{EpochBlockNum: blockNum, Address: account, DelegatedReward: map[string]*big.Int{}}
+	var raw map[string]json.RawMessage
+	if json.Unmarshal(data, &raw) != nil {
+		return r
+	}
+	key := strings.ToLower(account.Hex())
+	for _, tier := range []struct{ signers, rewards, status string }{
+		{"signers", "rewards", "MasterNode"},
+		{"signersProtector", "rewardsProtector", "ProtectorNode"},
+		{"signersObserver", "rewardsObserver", "ObserverNode"},
+	} {
+		var signers map[string]RewardLog
+		if json.Unmarshal(raw[tier.signers], &signers) != nil {
+			continue
+		}
+		for addr, rl := range signers {
+			if strings.ToLower(addr) != key {
+				continue
+			}
+			r.AccountStatus, r.AccountReward = tier.status, rl.Reward
+			var table map[string]map[string]*big.Int
+			if json.Unmarshal(raw[tier.rewards], &table) == nil {
+				for a, holders := range table {
+					if strings.ToLower(a) == key {
+						for h, amt := range holders {
+							if amt != nil {
+								r.DelegatedReward[h] = amt
+							}
+						}
+					}
+				}
+			}
+			return r
+		}
+	}
+	return r
 }
 
 // AccountEpochReward contains per-epoch reward data
@@ -387,9 +468,24 @@ func (api *API) NetworkInformation() NetworkInfo {
 		networkID = new(big.Int).Set(cfg.ChainID)
 	}
 	info := NetworkInfo{
-		NetworkId:     networkID,
-		XDCValidators: maxValidators,
-		Epoch:         api.xdpos.config.Epoch,
+		NetworkId:           networkID,
+		XDCValidators:       maxValidators,
+		Epoch:               api.xdpos.config.Epoch,
+		ChainNetworkId:      networkID,
+		XDCValidatorAddress: common.MasternodeVotingSMCBinary,
+		ConsensusConfigs:    *api.xdpos.config,
+	}
+	if cfg := api.chain.Config(); cfg != nil {
+		for dst, src := range map[*common.Address]*common.Address{
+			&info.RelayerRegistrationAddress: cfg.RelayerRegistrationSMC,
+			&info.XDCXListingAddress:         cfg.XDCXListingSMC,
+			&info.XDCZAddress:                cfg.TRC21IssuerSMC,
+			&info.LendingAddress:             cfg.LendingRegistrationSMC,
+		} {
+			if src != nil {
+				*dst = *src
+			}
+		}
 	}
 	if api.xdpos.config.V2 != nil && api.xdpos.config.V2.SwitchBlock != nil {
 		info.V2SwitchBlock = api.xdpos.config.V2.SwitchBlock
@@ -448,6 +544,7 @@ func (api *API) GetRewardByAccount(account common.Address, begin rpc.BlockNumber
 	}
 
 	rewards := make([]AccountEpochReward, 0)
+	epochRewards := make([]XDPoSChainEpochReward, 0)
 	seenV1 := make(map[uint64]struct{})
 	for _, entry := range entries {
 		if entry.IsDir() {
@@ -495,6 +592,7 @@ func (api *API) GetRewardByAccount(account common.Address, begin rpc.BlockNumber
 			return AccountRewardResponse{Rewards: rewards}, fmt.Errorf("reward file %s: %w", name, err)
 		}
 
+		epochRewards = append(epochRewards, xdposChainEpochReward(data, account, blockNum))
 		if total.Sign() > 0 {
 			epochNum := blockNum / epoch
 			rewards = append(rewards, AccountEpochReward{
@@ -506,7 +604,26 @@ func (api *API) GetRewardByAccount(account common.Address, begin rpc.BlockNumber
 		}
 	}
 
-	return AccountRewardResponse{Rewards: rewards}, nil
+	sort.Slice(epochRewards, func(i, j int) bool { return epochRewards[i].EpochBlockNum < epochRewards[j].EpochBlockNum })
+	total := XDPoSChainTotalRewards{
+		Address:              account,
+		StartBlockNum:        beginNum,
+		EndBlockNum:          endNum,
+		TotalAccountReward:   new(big.Int),
+		TotalDelegatedReward: map[string]*big.Int{},
+	}
+	for _, r := range epochRewards {
+		if r.AccountReward != nil {
+			total.TotalAccountReward.Add(total.TotalAccountReward, r.AccountReward)
+		}
+		for h, amt := range r.DelegatedReward {
+			if total.TotalDelegatedReward[h] == nil {
+				total.TotalDelegatedReward[h] = new(big.Int)
+			}
+			total.TotalDelegatedReward[h].Add(total.TotalDelegatedReward[h], amt)
+		}
+	}
+	return AccountRewardResponse{Rewards: rewards, EpochRewards: epochRewards, Total: total}, nil
 }
 
 // GetCheckpointByEpochNumber returns the epoch-switch block of a V2 epoch
