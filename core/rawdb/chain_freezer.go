@@ -24,9 +24,11 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb/eradb"
+	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/log"
 	"github.com/ethereum/go-ethereum/params"
+	"github.com/ethereum/go-ethereum/rlp"
 )
 
 const (
@@ -377,7 +379,14 @@ func (f *chainFreezer) freezeRange(nfdb *nofreezedb, number, limit uint64) (hash
 			}
 			receipts := ReadReceiptsRLP(nfdb, hash, number)
 			if len(receipts) == 0 {
-				return fmt.Errorf("block receipts missing, can't freeze block %d", number)
+				// #2386: some XDC import paths never wrote the receipts entry of
+				// an empty block. Its receipts are the empty list by definition,
+				// so freeze that instead of stalling the freezer for good.
+				var b types.Body
+				if rlp.DecodeBytes(body, &b) != nil || len(b.Transactions) != 0 {
+					return fmt.Errorf("block receipts missing, can't freeze block %d", number)
+				}
+				receipts = rlp.EmptyList
 			}
 			// An empty block access list is allowed and may occur in multiple
 			// scenarios, such as:
