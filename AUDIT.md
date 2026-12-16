@@ -41,7 +41,7 @@ git diff --stat FETCH_HEAD HEAD
 ### After r14: XDPoSChain parity fixes (2026-12-16)
 
 `main` also carries the Hacken remediation merged after r14 (#104, #106). On top of
-that, eight work commits are replayed one by one. They fix the flaws that the
+that, ten work commits are replayed one by one. They fix the flaws that the
 XDPoSChain-vs-XDC-Geth comparison found in XDC-Geth (work tracker
 XDCIndia/go-ethereum#2352). This is **not** a new full cut: in-scope paths do not equal
 any single work commit. Each replay commit names its work commit on a `Source:` line.
@@ -56,6 +56,8 @@ any single work commit. Each replay commit names its work commit on a `Source:` 
 | `2fcce11f3d2bba1eaa6e9b0436a8f8e627701733` | #2383 | XDPoSChain fields in `networkInformation` and `getRewardByAccount` |
 | `75691e1012668fede94726670da19f3c9a2337c1` | #2384 | Pause sealing when the bulk-sync epoch-switch recheck flags a header; document the relaxed window |
 | `e219bd505719ff4ee84cb040135c5ae3145b725e` | #2266 | Check the signing-tx nonce before finalising (net2040 halt) |
+| `62614e01be324b7c6b0477cff9715aa8e7b01963` | #2387 | Epoch-switch recheck keeps the entry when its penalty input window is not all local (no false forged report) |
+| `c9091aceae466d625b9da5abe73866111e5b5953` | #2388 | Freezer stores empty receipts for an empty block whose receipts entry is missing |
 
 Filter as for r13 and r14: test files new to this tree are left out. Edits to test
 files that are already in the tree are kept. Two replays differ from their work commit
@@ -65,7 +67,7 @@ difference:
 - #2383: no per-height reward-file dedup here.
 
 `go build ./...`, `go vet` and `go test` on `miner`, `internal/ethapi`,
-`consensus/XDPoS/...`, `p2p/discover/...` and `console` pass on this tree.
+`consensus/XDPoS/...`, `p2p/discover/...`, `core/rawdb` and `console` pass on this tree.
 
 ### Reproducibility limit — read this
 
