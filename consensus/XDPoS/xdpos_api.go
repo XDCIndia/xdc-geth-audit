@@ -201,8 +201,12 @@ func (c *XDPoS) IsAuthorisedAddress(chain consensus.ChainHeaderReader, header *t
 		v2, ok := c.EngineV2.(*engine_v2.XDPoS_v2)
 		cr, crOk := chain.(consensus.ChainReader)
 		if ok && crOk {
-			snap, err := v2.GetSnapshot(cr, header)
-			return err == nil && snap != nil && slices.Contains(snap.CandidatePool(), address)
+			// CandidatePoolForSigning keeps the #1931 pivot guard on getSnapshot
+			// for penalty and header validation, and only here (and in the
+			// miner's signing hook) resolves a pool another way when the gap
+			// snapshot sits below the snap pivot. Refs #2016.
+			pool, err := v2.CandidatePoolForSigning(cr, header, "txpool")
+			return err == nil && slices.Contains(pool, address)
 		}
 	}
 	masternodes := c.GetMasternodes(chain, header)

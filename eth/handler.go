@@ -215,7 +215,7 @@ type handler struct {
 	// Gate all dispatch with h.bfter != nil before use.
 	bfter *bft.Bfter
 
-	// XDC: NewBlock abuse bounds. parkedBlocks
+	// XDC: NewBlock abuse bounds (XDC-HUNT-02/03, F-2026-20605). parkedBlocks
 	// holds, per peer, the future-timestamp block waiting on a timer (its hash and
 	// size); invalidBlocks counts
 	// definitively invalid NewBlocks per peer ID.
@@ -736,11 +736,6 @@ func (h *handler) Start(maxPeers int) {
 	// only Synchronise entry point and it requires a consensus-layer to
 	// fire forkchoiceUpdated. XDC is pre-merge, so we drive sync from the
 	// connected peer's reported tip every xdcForceSyncCycle.
-	if h.downloader.ConfigSyncMode() == ethconfig.SnapSync {
-		log.Warn("XDC: --syncmode=snap is not implemented on this fork; running full-sync via xdcSyncer. " +
-			"For fast initial sync, restore a snapshot from https://xdc.network/snapshots/ . " +
-			"Tracker: https://github.com/XDCIndia/go-ethereum/issues/807")
-	}
 	h.xdcSync = newXDCSyncer(h)
 	h.xdcSync.start()
 }

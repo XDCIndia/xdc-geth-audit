@@ -172,8 +172,11 @@ type Downloader struct {
 	// result queue; reset at the start of every new fast-sync cycle.
 	xdcPivotFreeze pivotFrozenState
 
-	SnapSyncer     snap.Syncer // XDC: public accessor for eth/sync_xdc.go (TODO: make private)
-	snapSyncer     snap.Syncer // snap/1 or snap/2 state syncer, selected at construction
+	// SnapSyncer is the snap/1 or snap/2 syncer this downloader registers peers
+	// on and drives. It aliases snapSyncer; a second instance would stay at
+	// zero peers and make heal-at-tip a no-op. Refs #1951.
+	SnapSyncer     snap.Syncer
+	snapSyncer     snap.Syncer // same instance as SnapSyncer; tests may replace this field
 	stateSyncStart chan *stateSync
 
 	// Classical Fast Sync state orchestration (XDPOS2 / NodeData path, Phase A.2 of #844).
@@ -349,7 +352,6 @@ func New(stateDb ethdb.Database, mode ethconfig.SyncMode, chain BlockChain, drop
 		dropPeer:           dropPeer,
 		headerProcCh:       make(chan *headerTask, 1),
 		quitCh:             make(chan struct{}),
-		SnapSyncer:         snap.NewV1Syncer(stateDb, chain.TrieDB().Scheme()),
 		stateSyncStart:     make(chan *stateSync),
 		fastStateSyncStart: make(chan *fastStateSync),
 		// A.67: buffer fastStateCh so the runFastStateSync select loop doesn't
@@ -372,11 +374,14 @@ func New(stateDb ethdb.Database, mode ethconfig.SyncMode, chain BlockChain, drop
 		syncStartBlock:    chain.CurrentSnapBlock().Number.Uint64(),
 	}
 	// Select the snap/1 or snap/2 state syncer based on the feature flag.
+	// SnapSyncer must be this same instance. A separate snap/1 built above
+	// never receives Register calls, so its PeerCount and Progress stay zero.
 	if snapV2 {
 		dl.snapSyncer = snap.NewV2Syncer(stateDb, chain.TrieDB().Scheme())
 	} else {
 		dl.snapSyncer = snap.NewV1Syncer(stateDb, chain.TrieDB().Scheme())
 	}
+	dl.SnapSyncer = dl.snapSyncer
 	// Create the post-merge skeleton syncer and start the process
 	dl.skeleton = newSkeleton(stateDb, dl.peers, dropPeer, newBeaconBackfiller(dl, success), chain)
 

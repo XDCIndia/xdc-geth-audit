@@ -736,9 +736,23 @@ func (f *BlobFetcher) loop() {
 		blobFetcherFetchingPeers.Update(int64(len(f.requests)))
 		blobFetcherFetchingHashes.Update(int64(len(f.fetches)))
 
-		// Loop did something, ping the step notifier if needed (tests)
+		// Tests observe fetcher maps after a step signal. Finish every event
+		// already queued, then pause until the test releases the loop, so
+		// those reads do not race the next write.
+		if f.step != nil && (len(f.notify)+len(f.cleanup)+len(f.drop)+len(f.custodyCh)+len(waitTrigger)+len(timeoutTrigger) > 0) {
+			continue
+		}
 		if f.step != nil {
-			f.step <- struct{}{}
+			select {
+			case f.step <- struct{}{}:
+			case <-f.quit:
+				return
+			}
+			select {
+			case <-f.step:
+			case <-f.quit:
+				return
+			}
 		}
 	}
 }

@@ -46,6 +46,9 @@ type ethPeer struct {
 	// bftOnce starts the sender on the first enqueue.
 	bftOnce sync.Once
 	bftSend *bftPeerSender
+
+	// BFT messages this peer has sent us or that we have sent it.
+	bftKnown bftKnownSet
 }
 
 // info gathers and returns some `eth` protocol metadata known about a peer.

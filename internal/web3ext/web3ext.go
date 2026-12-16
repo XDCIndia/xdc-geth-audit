@@ -670,6 +670,11 @@ web3._extend({
 			params: 1,
 			inputFormatter: [web3._extend.utils.fromDecimal]
 		}),
+		new web3._extend.Method({
+			name: 'startSigner',
+			call: 'miner_startSigner',
+			params: 2
+		}),
 	],
 	properties: []
 });

@@ -30,7 +30,7 @@ func TestOwnBFTMessageSurvivesFullForwardQueue(t *testing.T) {
 	// The sender blocks on the first write; the next bftPeerSendQueueLen fill the
 	// queue; the last ones are dropped.
 	for i := 0; i < bftPeerSendQueueLen+4; i++ {
-		h.BroadcastVote(testVote(1))
+		h.BroadcastVote(testVote(types.Round(i + 1))) // a peer is sent each message once
 	}
 	h.BroadcastOwn(testVote(99))
 

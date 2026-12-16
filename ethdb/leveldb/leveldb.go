@@ -22,8 +22,11 @@ package leveldb
 
 import (
 	"bytes"
+	"encoding/binary"
 	"errors"
 	"fmt"
+	"os"
+	"path/filepath"
 	"sync"
 	"time"
 
@@ -34,6 +37,7 @@ import (
 	"github.com/syndtr/goleveldb/leveldb"
 	lerrors "github.com/syndtr/goleveldb/leveldb/errors"
 	"github.com/syndtr/goleveldb/leveldb/filter"
+	"github.com/syndtr/goleveldb/leveldb/iterator"
 	"github.com/syndtr/goleveldb/leveldb/opt"
 	"github.com/syndtr/goleveldb/leveldb/util"
 )
@@ -54,14 +58,29 @@ const (
 	// metricsGatheringInterval specifies the interval to retrieve leveldb database
 	// compaction, io and pause stats to report to the user.
 	metricsGatheringInterval = 3 * time.Second
+
+	// corruptionMarker is a file inside the LevelDB directory. It is not a
+	// LevelDB file name, so the storage layer ignores it. Its presence means
+	// a previous process observed a corrupt table and the next open must
+	// rebuild the manifest before serving reads. Refs #1956.
+	corruptionMarker = "NEEDS_RECOVERY"
+
+	// recoveredKeyName is a key that is written into the database after a
+	// recovery. It is the only trace of keys that RecoverFile dropped, so
+	// callers that keep local safety state can tell a rebuilt database from a
+	// clean one (XDC-HUNT-08). Read it with RecoveredAt.
+	recoveredKeyName = "xdc-leveldb-recovered"
 )
 
 // Database is a persistent key-value store. Apart from basic data storage
 // functionality it also supports batch writes and iterating over the keyspace in
 // binary-alphabetical order.
 type Database struct {
-	fn string      // filename for reporting
-	db *leveldb.DB // LevelDB instance
+	fn       string      // filename for reporting
+	db       *leveldb.DB // LevelDB instance
+	readonly bool        // opened read-only; corruption is reported, not marked
+
+	corruptOnce sync.Once // log and mark a table corruption at most once
 
 	compTimeMeter       *metrics.Meter // Meter for measuring the total time spent in database compaction
 	compReadMeter       *metrics.Meter // Meter for measuring the data read during compaction
@@ -119,18 +138,26 @@ func NewCustom(file string, namespace string, customize func(options *opt.Option
 	}
 	logger.Info("Allocated cache and file handles", logCtx...)
 
-	// Open the db and recover any potential corruptions
-	db, err := leveldb.OpenFile(file, options)
-	if _, corrupted := err.(*lerrors.ErrCorrupted); corrupted {
-		db, err = leveldb.RecoverFile(file, nil)
-	}
+	// Open the db. A bad SSTable checksum is not reported here: OpenFile only
+	// checks the manifest, and the corrupt block is discovered on a later read
+	// or compaction. That read used to reach log.Crit in the chain freezer and
+	// the process restarted onto the same table. A marker from that read makes
+	// the next open rebuild the manifest and drop the unreadable block.
+	db, recovered, err := openLevelDB(file, options, logger)
 	if err != nil {
 		return nil, err
+	}
+	if recovered {
+		if err := markRecovered(db, logger, file); err != nil {
+			db.Close()
+			return nil, err
+		}
 	}
 	// Assemble the wrapper with all the registered metrics
 	ldb := &Database{
 		fn:       file,
 		db:       db,
+		readonly: options.ReadOnly,
 		log:      logger,
 		quitChan: make(chan chan error),
 	}
@@ -186,13 +213,16 @@ func (db *Database) Close() error {
 
 // Has retrieves if a key is present in the key-value store.
 func (db *Database) Has(key []byte) (bool, error) {
-	return db.db.Has(key, nil)
+	ok, err := db.db.Has(key, nil)
+	db.noteCorruption(err)
+	return ok, err
 }
 
 // Get retrieves the given key if it's present in the key-value store.
 func (db *Database) Get(key []byte) ([]byte, error) {
 	dat, err := db.db.Get(key, nil)
 	if err != nil {
+		db.noteCorruption(err)
 		return nil, err
 	}
 	return dat, nil
@@ -200,12 +230,16 @@ func (db *Database) Get(key []byte) ([]byte, error) {
 
 // Put inserts the given value into the key-value store.
 func (db *Database) Put(key []byte, value []byte) error {
-	return db.db.Put(key, value, nil)
+	err := db.db.Put(key, value, nil)
+	db.noteCorruption(err)
+	return err
 }
 
 // Delete removes the key from the key-value store.
 func (db *Database) Delete(key []byte) error {
-	return db.db.Delete(key, nil)
+	err := db.db.Delete(key, nil)
+	db.noteCorruption(err)
+	return err
 }
 
 // DeleteRange deletes all of the keys (and values) in the range [start,end)
@@ -239,11 +273,28 @@ func (db *Database) DeleteRange(start, end []byte) error {
 	return batch.Write()
 }
 
+// noteCorruption records a corrupt SSTable so the next open can rebuild it.
+// Missing keys and ordinary I/O errors are ignored. Read-only opens do not
+// write the marker.
+func (db *Database) noteCorruption(err error) {
+	if db == nil || db.fn == "" || db.readonly || err == nil || !lerrors.IsCorrupted(err) {
+		return
+	}
+	db.corruptOnce.Do(func() {
+		if db.log != nil {
+			db.log.Error("LevelDB table corruption; restart to rebuild the damaged table and drop unreadable blocks", "err", err, "path", db.fn)
+		}
+		if werr := writeCorruptionMarker(db.fn); werr != nil && db.log != nil {
+			db.log.Error("Failed to record LevelDB corruption marker", "err", werr, "path", db.fn)
+		}
+	})
+}
+
 // NewBatch creates a write-only key-value store that buffers changes to its host
 // database until a final write is called.
 func (db *Database) NewBatch() ethdb.Batch {
 	return &batch{
-		db: db.db,
+		db: db,
 		b:  new(leveldb.Batch),
 	}
 }
@@ -251,7 +302,7 @@ func (db *Database) NewBatch() ethdb.Batch {
 // NewBatchWithSize creates a write-only database batch with pre-allocated buffer.
 func (db *Database) NewBatchWithSize(size int) ethdb.Batch {
 	return &batch{
-		db: db.db,
+		db: db,
 		b:  leveldb.MakeBatch(size),
 	}
 }
@@ -260,13 +311,14 @@ func (db *Database) NewBatchWithSize(size int) ethdb.Batch {
 // of database content with a particular key prefix, starting at a particular
 // initial key (or after, if it does not exist).
 func (db *Database) NewIterator(prefix []byte, start []byte) ethdb.Iterator {
-	return db.db.NewIterator(bytesPrefixRange(prefix, start), nil)
+	return markingIterator{Iterator: db.db.NewIterator(bytesPrefixRange(prefix, start), nil), db: db}
 }
 
 // Stat returns the statistic data of the database.
 func (db *Database) Stat() (string, error) {
 	var stats leveldb.DBStats
 	if err := db.db.Stats(&stats); err != nil {
+		db.noteCorruption(err)
 		return "", err
 	}
 	var (
@@ -320,7 +372,9 @@ func (db *Database) Stat() (string, error) {
 // is treated as a key after all keys in the data store. If both is nil then it
 // will compact entire data store.
 func (db *Database) Compact(start []byte, limit []byte) error {
-	return db.db.CompactRange(util.Range{Start: start, Limit: limit})
+	err := db.db.CompactRange(util.Range{Start: start, Limit: limit})
+	db.noteCorruption(err)
+	return err
 }
 
 // Path returns the path to the database directory.
@@ -446,9 +500,38 @@ func (db *Database) meter(refresh time.Duration, namespace string) {
 // batch is a write-only leveldb batch that commits changes to its host database
 // when Write is called. A batch cannot be used concurrently.
 type batch struct {
-	db   *leveldb.DB
+	db   *Database
 	b    *leveldb.Batch
 	size int
+}
+
+// markingIterator reports a corrupt table on the iterator that discovered it.
+// LevelDB verifies SSTable block checksums lazily, during iteration.
+type markingIterator struct {
+	iterator.Iterator
+	db *Database
+}
+
+func (it markingIterator) Next() bool {
+	if it.Iterator == nil {
+		return false
+	}
+	ok := it.Iterator.Next()
+	if !ok && it.db != nil {
+		it.db.noteCorruption(it.Iterator.Error())
+	}
+	return ok
+}
+
+func (it markingIterator) Error() error {
+	if it.Iterator == nil {
+		return nil
+	}
+	err := it.Iterator.Error()
+	if it.db != nil {
+		it.db.noteCorruption(err)
+	}
+	return err
 }
 
 // Put inserts the given value into the batch for later committing.
@@ -477,7 +560,7 @@ func (b *batch) DeleteRange(start, end []byte) error {
 		Start: start, // If nil, it represents the key before all keys
 		Limit: end,   // If nil, it represents the key after all keys
 	}
-	it := b.db.NewIterator(slice, nil)
+	it := b.db.db.NewIterator(slice, nil)
 	defer it.Release()
 
 	var count int
@@ -492,6 +575,7 @@ func (b *batch) DeleteRange(start, end []byte) error {
 		b.size += len(key)
 	}
 	if err := it.Error(); err != nil {
+		b.db.noteCorruption(err)
 		return err
 	}
 	return nil
@@ -504,7 +588,9 @@ func (b *batch) ValueSize() int {
 
 // Write flushes any accumulated data to disk.
 func (b *batch) Write() error {
-	return b.db.Write(b.b, nil)
+	err := b.db.db.Write(b.b, nil)
+	b.db.noteCorruption(err)
+	return err
 }
 
 // Reset resets the batch for reuse.
@@ -566,4 +652,127 @@ func bytesPrefixRange(prefix, start []byte) *util.Range {
 	r := util.BytesPrefix(prefix)
 	r.Start = append(r.Start, start...)
 	return r
+}
+
+// Recover rebuilds a closed LevelDB directory. It scans every table, keeps
+// readable keys, drops unreadable blocks, and writes a new manifest. The
+// database must not be open. A pending corruption marker is removed after a
+// successful rebuild. Refs #1956.
+func Recover(file string, cache int, handles int) error {
+	if _, err := os.Stat(file); err != nil {
+		return err
+	}
+	options := configureOptions(func(options *opt.Options) {
+		if cache < minCache {
+			cache = minCache
+		}
+		if handles < minHandles {
+			handles = minHandles
+		}
+		options.OpenFilesCacheCapacity = handles
+		options.BlockCacheCapacity = cache / 2 * opt.MiB
+		options.WriteBuffer = cache / 4 * opt.MiB
+	})
+	// Strict stays at the default, which includes StrictReader for the DB
+	// that RecoverFile returns. The scan itself clears StrictReader on a copy
+	// so a bad block is skipped instead of aborting the rebuild. Do not clear
+	// StrictReader on this options value: that would leave the recovered DB
+	// ignoring later checksum failures.
+	db, err := leveldb.RecoverFile(file, options)
+	if err != nil {
+		return err
+	}
+	if merr := markRecovered(db, log.New("database", file), file); merr != nil {
+		db.Close()
+		return merr
+	}
+	cerr := db.Close()
+	if rerr := os.Remove(corruptionMarkerPath(file)); rerr != nil && !os.IsNotExist(rerr) && cerr == nil {
+		cerr = rerr
+	}
+	return cerr
+}
+
+func corruptionMarkerPath(dir string) string {
+	return filepath.Join(dir, corruptionMarker)
+}
+
+func writeCorruptionMarker(dir string) error {
+	path := corruptionMarkerPath(dir)
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
+	if err != nil {
+		return err
+	}
+	if _, err := f.WriteString("leveldb table corruption\n"); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// RecoveredKey is the database key of the recovery flag; see ethdb.RecoveredKey.
+var RecoveredKey = ethdb.RecoveredKey
+
+// markRecovered stores the recovery flag with a synced write and logs it.
+func markRecovered(db *leveldb.DB, logger log.Logger, file string) error {
+	if has, err := db.Has(RecoveredKey, nil); err == nil && has {
+		logger.Error("LevelDB was recovered again; dropped keys are not listed", "path", file)
+		return nil
+	}
+	var enc [8]byte
+	binary.BigEndian.PutUint64(enc[:], uint64(time.Now().Unix()))
+	if err := db.Put(RecoveredKey, enc[:], &opt.WriteOptions{Sync: true}); err != nil {
+		return fmt.Errorf("leveldb recovery flag: %w", err)
+	}
+	logger.Error("LevelDB was recovered; unreadable blocks were dropped and the dropped keys are not listed. Local consensus safety state may be lost", "path", file)
+	return nil
+}
+
+// openLevelDB opens path, rebuilding tables first when a previous process
+// recorded corruption or when OpenFile itself reports a corrupt manifest. The
+// bool result is true when tables were rebuilt.
+func openLevelDB(file string, options *opt.Options, logger log.Logger) (*leveldb.DB, bool, error) {
+	marker := corruptionMarkerPath(file)
+	_, statErr := os.Stat(marker)
+	switch {
+	case statErr == nil:
+		if options.ReadOnly {
+			return nil, false, fmt.Errorf("leveldb at %s needs recovery (refusing read-only open)", file)
+		}
+		logger.Warn("LevelDB corruption marker present; rebuilding tables and dropping unreadable blocks", "path", file)
+		db, err := leveldb.RecoverFile(file, options)
+		if err != nil {
+			return nil, false, fmt.Errorf("leveldb recover: %w", err)
+		}
+		if err := os.Remove(marker); err != nil && !os.IsNotExist(err) {
+			db.Close()
+			return nil, false, err
+		}
+		return db, true, nil
+	case statErr != nil && !os.IsNotExist(statErr):
+		return nil, false, statErr
+	}
+
+	db, err := leveldb.OpenFile(file, options)
+	if err == nil {
+		return db, false, nil
+	}
+	if options.ReadOnly || !lerrors.IsCorrupted(err) {
+		return nil, false, err
+	}
+	logger.Warn("LevelDB open failed with corruption; rebuilding tables and dropping unreadable blocks", "err", err, "path", file)
+	db, err = leveldb.RecoverFile(file, options)
+	return db, err == nil, err
 }

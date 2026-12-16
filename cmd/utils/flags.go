@@ -378,6 +378,11 @@ var (
 		Value:    ethconfig.Defaults.TrienodeHistory,
 		Category: flags.StateCategory,
 	}
+	StateIndexingFlag = &cli.BoolFlag{
+		Name:     "history.index",
+		Usage:    "Index the retained state/trienode history to serve historical state (eth_getBalance, eth_getStorageAt, eth_getProof) for the --history.state/--history.trienode window without --gcmode archive, only relevant in state.scheme=path. Pair with --history.trienode for eth_getProof",
+		Category: flags.StateCategory,
+	}
 	TrienodeHistoryFullValueCheckpointFlag = &cli.UintFlag{
 		Name:     "history.trienode.full-value-checkpoint",
 		Usage:    "The frequency of full-value encoding. Every n-th node is stored in full-value format; all other nodes are stored as diffs relative to their predecessor",
@@ -2147,6 +2152,9 @@ func SetEthConfig(ctx *cli.Context, stack *node.Node, cfg *ethconfig.Config) {
 	if ctx.IsSet(TrienodeHistoryFlag.Name) {
 		cfg.TrienodeHistory = ctx.Int64(TrienodeHistoryFlag.Name)
 	}
+	if ctx.IsSet(StateIndexingFlag.Name) {
+		cfg.StateIndexing = ctx.Bool(StateIndexingFlag.Name)
+	}
 	if ctx.IsSet(TrienodeHistoryFullValueCheckpointFlag.Name) {
 		cfg.NodeFullValueCheckpoint = uint32(ctx.Uint(TrienodeHistoryFullValueCheckpointFlag.Name))
 	}
@@ -2854,6 +2862,7 @@ func MakeChain(ctx *cli.Context, stack *node.Node, readonly bool) (*core.BlockCh
 		StateScheme:             scheme,
 		StateHistory:            ctx.Uint64(StateHistoryFlag.Name),
 		TrienodeHistory:         ctx.Int64(TrienodeHistoryFlag.Name),
+		StateIndexing:           ctx.Bool(StateIndexingFlag.Name),
 		NodeFullValueCheckpoint: uint32(ctx.Uint(TrienodeHistoryFullValueCheckpointFlag.Name)),
 		BinTrieGroupDepth:       ctx.Int(BinTrieGroupDepthFlag.Name),
 

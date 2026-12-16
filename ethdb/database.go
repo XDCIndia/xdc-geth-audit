@@ -225,3 +225,9 @@ type Database interface {
 	KeyValueStore
 	AncientStore
 }
+
+// RecoveredKey is the database key of the flag a LevelDB backend writes after
+// it rebuilt a corrupted database. Its value is the big-endian unix time of the
+// first recovery. It lives here, not in ethdb/leveldb, so core/rawdb can read
+// the flag without depending on a database backend.
+var RecoveredKey = []byte("xdc-leveldb-recovered")

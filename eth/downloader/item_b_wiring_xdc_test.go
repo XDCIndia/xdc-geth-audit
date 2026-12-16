@@ -17,8 +17,8 @@ func (s frozenPivotStubSyncer) FrozenPivot() *types.Header { return s.hdr }
 
 // TestSnapPivotFrozenReadsSelectedSyncer pins the Item B wiring: the beacon
 // pivot mover's snap-freeze gate must consult d.snapSyncer (the syncer the
-// downloader drives, snap/2-capable) and NOT the exported d.SnapSyncer
-// accessor, whose FrozenPivot() is hardwired nil. Refs go-ethereum#1371.
+// downloader drives) even after a test replaces it. SnapSyncer aliases that
+// syncer only at construction. Refs go-ethereum#1371.
 func TestSnapPivotFrozenReadsSelectedSyncer(t *testing.T) {
 	tester := newTester(t, ethconfig.SnapSync)
 	defer tester.terminate()

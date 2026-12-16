@@ -143,7 +143,7 @@ type committedBlocker interface {
 // latestCommittedBlock returns the XDPoS committed block that a rewind must not
 // drop, or nil for engines without one. During NewBlockChain the V2 engine is
 // not wired yet and has not loaded its state, so it reports nothing; the stored
-// marker is read from the database instead.
+// marker is read from the database instead (XDC-HUNT-29).
 func (bc *BlockChain) latestCommittedBlock() *types.BlockInfo {
 	cb, ok := bc.engine.(committedBlocker)
 	if !ok {
@@ -156,6 +156,12 @@ func (bc *BlockChain) latestCommittedBlock() *types.BlockInfo {
 		return lcb
 	}
 	return nil
+}
+
+// LatestCommittedBlock returns the XDPoS committed block that SetHead and reorg
+// refuse to drop, or nil for engines without one.
+func (bc *BlockChain) LatestCommittedBlock() *types.BlockInfo {
+	return bc.latestCommittedBlock()
 }
 
 const (
@@ -244,6 +250,12 @@ type BlockChainConfig struct {
 	// If set to 0, all trienode histories across the entire chain will be retained;
 	// If set to -1, no trienode history will be retained;
 	TrienodeHistory int64
+
+	// StateIndexing enables indexing of the retained state/trienode histories so
+	// that historical state (eth_getBalance, eth_getStorageAt, eth_getProof) can
+	// be served for the bounded StateHistory/TrienodeHistory window without
+	// archive mode. Archive mode implies it. Only relevant for the path scheme.
+	StateIndexing bool
 
 	// The frequency of full-value encoding. For example, a value of 16 means
 	// that, on average, for a given trie node across its 16 consecutive historical
@@ -353,12 +365,12 @@ func (cfg *BlockChainConfig) triedbConfig(isUBT bool) *triedb.Config {
 			// Historical state configurations
 			StateHistory:        stateHistory,
 			TrienodeHistory:     cfg.TrienodeHistory,
-			EnableStateIndexing: cfg.ArchiveMode,
+			EnableStateIndexing: cfg.ArchiveMode || cfg.StateIndexing,
 			// Archive nodes must serve historical state while still catching up
 			// (e.g. full sync from genesis). Without this the indexer idles until
 			// the head is within 6h of wall clock, and every historical query
 			// fails with "historical state ... is not available" meanwhile.
-			NoHistoryIndexDelay: cfg.ArchiveMode,
+			NoHistoryIndexDelay: cfg.ArchiveMode || cfg.StateIndexing,
 			FullValueCheckpoint: cfg.NodeFullValueCheckpoint,
 
 			// Testing configurations
@@ -502,6 +514,9 @@ func NewBlockChain(db ethdb.Database, genesis *Genesis, engine consensus.Engine,
 	}
 	log.Info(strings.Repeat("-", 153))
 	log.Info("")
+	for _, gap := range chainConfig.RewardScheduleGaps() {
+		log.Warn("XDPoS reward schedule gap", "detail", gap)
+	}
 
 	var pcache *vm.PrecompileCache
 	if !cfg.NoPrecompileCache {

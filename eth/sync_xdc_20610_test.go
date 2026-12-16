@@ -1,7 +1,4 @@
-// Copyright 2026 The go-ethereum Authors
-// F-2026-20610: the empty body and empty receipts that the fast-sync anchor
-// writes for every header are not a finished block when the header carries
-// transactions.
+// Copyright (c) 2026 XDC Network
 
 package eth
 
@@ -12,39 +9,45 @@ import (
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/core/rawdb"
 	"github.com/ethereum/go-ethereum/core/types"
+	"github.com/ethereum/go-ethereum/ethdb"
+	"github.com/ethereum/go-ethereum/trie"
 )
 
-func TestF202620610AnchorPlaceholderIsNotAFinishedBlock(t *testing.T) {
-	db := rawdb.NewMemoryDatabase()
-	h := &types.Header{
-		Number:    big.NewInt(5),
-		TxHash:    types.EmptyTxsHash,
-		UncleHash: types.EmptyUncleHash,
-	}
-	hash := h.Hash()
-	num := h.Number.Uint64()
+// TestF202620610ReceiptRootRequired checks that snapBlockComplete rejects a
+// stored receipt list whose root differs from header.ReceiptHash, even when
+// its length equals the transaction count.
+func TestF202620610ReceiptRootRequired(t *testing.T) {
+	// A typed transaction and a log: the storage form of the receipt keeps
+	// neither the type nor the bloom, and the root still has to match.
+	tx := types.NewTx(&types.DynamicFeeTx{Nonce: 1, GasFeeCap: big.NewInt(1), Gas: 21000, To: &common.Address{1}})
+	receipts := types.Receipts{{
+		Type: types.DynamicFeeTxType, Status: types.ReceiptStatusSuccessful, CumulativeGasUsed: 21000,
+		Logs: []*types.Log{{Address: common.Address{2}, Topics: []common.Hash{{3}}}},
+	}}
+	receipts[0].Bloom = types.CreateBloom(receipts[0])
+	receiptRoot := types.DeriveSha(receipts, trie.NewStackTrie(nil))
 
-	if snapBlockComplete(db, hash, num, h.TxHash) {
-		t.Fatal("not complete before the header is written")
-	}
-	rawdb.WriteHeader(db, h)
-	rawdb.WriteCanonicalHash(db, hash, num)
-	if snapBlockComplete(db, hash, num, h.TxHash) {
-		t.Fatal("an empty-tx block is not complete without its body record")
-	}
-	rawdb.WriteBody(db, hash, num, &types.Body{})
-	if !snapBlockComplete(db, hash, num, h.TxHash) {
-		t.Fatal("an empty-tx block is complete with its header and empty body")
+	build := func(rcptHash common.Hash) (ethdb.Database, *types.Header) {
+		db := rawdb.NewMemoryDatabase()
+		h := &types.Header{
+			Number:      big.NewInt(5),
+			TxHash:      types.DeriveSha(types.Transactions{tx}, trie.NewStackTrie(nil)),
+			UncleHash:   types.EmptyUncleHash,
+			ReceiptHash: rcptHash,
+		}
+		rawdb.WriteHeader(db, h)
+		rawdb.WriteCanonicalHash(db, h.Hash(), 5)
+		rawdb.WriteBody(db, h.Hash(), 5, &types.Body{Transactions: types.Transactions{tx}})
+		rawdb.WriteReceipts(db, h.Hash(), 5, receipts)
+		return db, h
 	}
 
-	// The anchor placeholder: empty body and empty receipts for a header that
-	// names transactions.
-	nonEmptyTxHash := common.HexToHash("0x1111")
-	if snapBlockComplete(db, hash, num, nonEmptyTxHash) {
-		t.Fatal("an empty body is not a block with a non-empty tx hash")
+	db, h := build(common.HexToHash("0xdead"))
+	if snapBlockComplete(db, h.Hash(), 5, h.TxHash) {
+		t.Fatal("receipts that do not hash to header.ReceiptHash counted as complete")
 	}
-	rawdb.WriteReceipts(db, hash, num, types.Receipts{})
-	if snapBlockComplete(db, hash, num, nonEmptyTxHash) {
-		t.Fatal("empty body and empty receipts are not a block with a non-empty tx hash")
+	db, h = build(receiptRoot)
+	if !snapBlockComplete(db, h.Hash(), 5, h.TxHash) {
+		t.Fatal("receipts matching header.ReceiptHash not counted as complete")
 	}
 }

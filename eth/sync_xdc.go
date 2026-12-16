@@ -787,6 +787,9 @@ func (s *xdcSyncer) loop() {
 								"head", cur, "maxPeerHead", maxPeerHead, "ticks", s.tipCatchAtPeerTicks)
 						}
 						core.XdcBulkSyncMode.Store(false)
+						// #2298: set handler.synced=true so AcceptTxs() returns true for
+						// non-mining nodes that never go through the StartMining path.
+						s.handler.enableSyncedFeatures()
 						// A.97.3c: this heartbeat at-tip detector (peerAtTip/headFresh) is
 						// the RELIABLE trigger on a live chain — the res==nil at-tip flip in
 						// syncOnce never fires when the tip steadily produces (every fetch
@@ -842,7 +845,16 @@ func (s *xdcSyncer) loop() {
 						}
 					}
 				}
-				if phase == phaseFullSync && stallable &&
+				// Only a head that is positively AT tip may be called halted. A
+				// node that is far behind and merely stuck (e.g. peers not serving
+				// the next range yet, or a block it cannot import) must keep bulk
+				// mode: clearing it turns on fullVerify, which hard-fails the next
+				// V2 epoch switch when the current gap snapshot was never built
+				// (snap-synced node, #199 wedge). maxPeerHead is 0 for XDPoS2 peers,
+				// so also consult networkTipSeen (highest canonical peer tip fetched
+				// by the syncer). Unknown tip (both 0) is not evidence of at-tip.
+				atKnownTip := haltedAtKnownTip(cur, maxPeerHead, s.networkTipSeen.Load())
+				if phase == phaseFullSync && stallable && atKnownTip &&
 					s.handler.peers.len() > 0 && cur == s.lastFullSyncHead {
 					s.fullSyncStallTicks++
 					if s.fullSyncStallTicks >= haltedTipStallTicks {
@@ -850,6 +862,8 @@ func (s *xdcSyncer) loop() {
 							log.Info("xdcSyncer: FULL_SYNC head stalled at tip with peers — clearing XdcBulkSyncMode (halted-chain miner recovery #199)",
 								"head", cur, "peers", s.handler.peers.len(), "maxPeerHead", maxPeerHead, "stallTicks", s.fullSyncStallTicks)
 							core.XdcBulkSyncMode.Store(false)
+							// #2298: same at-tip signal — enable synced for follower nodes.
+							s.handler.enableSyncedFeatures()
 						}
 						s.fullSyncStallTicks = 0
 					}
@@ -866,7 +880,7 @@ func (s *xdcSyncer) loop() {
 }
 
 // tipAtPeerTolerance is how many blocks below the peer-advertised max a synced
-// node may be at the heartbeat sampling instant.
+// node may be at the heartbeat sampling instant (#190).
 const tipAtPeerTolerance = 3
 
 // peerAdvertisesTip reports whether the peer-advertised head says the node is at
@@ -876,7 +890,7 @@ const tipAtPeerTolerance = 3
 // counts the syncer's verified networkTip, which includes the XDPOS2 peers
 // that never send a block range (same rule as peersConfirmAtTip, #1884). Without
 // it, the only eth/69 peer advertising a head at or below ours ended bulk-sync
-// mode for a node that was far behind.
+// mode for a node that was far behind (XDC-HUNT-05).
 //
 // F-2026-20644: while XDPOS2 peers are connected but none of their heads is
 // known yet (networkTip == 0), the advertised head is the only voice and a
@@ -895,6 +909,23 @@ func peerAdvertisesTip(cur, maxPeerHead, networkTip uint64, xdpos2Peers bool) bo
 	}
 	best := max(maxPeerHead, networkTip)
 	return best > 0 && cur+tipAtPeerTolerance >= best
+}
+
+// haltedTipMaxLag is how far below the best known peer tip the local head may
+// be and still count as "at tip" for the #199 halted-chain recovery.
+const haltedTipMaxLag = 64
+
+// haltedAtKnownTip reports whether there is positive evidence that the local
+// head is at the network tip: the best known tip (the larger of the peer
+// advertised head and the syncer's verified networkTipSeen) is non-zero and
+// within haltedTipMaxLag of cur. An unknown tip is not evidence. cur == 0 is
+// the genesis-bootstrap case (#1382), already proven by the caller.
+func haltedAtKnownTip(cur, maxPeerHead, networkTip uint64) bool {
+	if cur == 0 {
+		return true
+	}
+	knownTip := max(maxPeerHead, networkTip)
+	return knownTip > 0 && cur+haltedTipMaxLag >= knownTip
 }
 
 // maybeSync runs syncOnce single-flight, with panic recovery so a BigBalance
@@ -1647,7 +1678,9 @@ func (s *xdcSyncer) startSnapHeal(requireNoState bool) {
 		return // already started
 	}
 
-	// Check snap peers before spawning goroutine.
+	// Check snap peers before spawning goroutine. SnapSyncer is the syncer
+	// the downloader registers peers on (see Downloader.New). Reading any
+	// other instance reports zero peers and skips heal for the process lifetime.
 	snapSyncer := s.handler.downloader.SnapSyncer
 	if snapSyncer.PeerCount() == 0 {
 		log.Warn("A.97.2: snap-heal skipped — no-snap-peers",
@@ -2211,9 +2244,9 @@ func (s *xdcSyncer) snapRunningCheck() {
 		// root). Only the BeaconSync trigger is re-armed: the phase and the
 		// selected pivot are kept, so no snap-peer header round-trip is needed.
 		//
-		// Progress must come from the syncer the downloader drives (SnapProgress),
-		// not the exported SnapSyncer field, which is a separate, idle instance
-		// that always reads zero and made this watchdog fire on every cycle.
+		// Progress must come from the syncer the downloader drives (SnapProgress).
+		// SnapSyncer aliases that same instance; SnapProgress still reads the
+		// driven field so a replaced syncer is observed.
 		const snapStallGrace = 3 * time.Minute
 		startNS := s.snapBeaconStartedAt.Load()
 		if startNS > 0 {
@@ -2765,6 +2798,11 @@ func (s *xdcSyncer) fullSyncOnce() {
 				core.XdcBulkSyncMode.Store(false)
 				log.Info("xdcSyncer: FULL_SYNC at canonical tip — flipped XdcBulkSyncMode=false",
 					"head", localHead)
+				// #2298: non-mining (follower) nodes never call StartMining, so
+				// handler.synced is never set to true via the success callback.
+				// Set it here when we confirm at-tip — AcceptTxs() returns true,
+				// enabling inbound transaction processing from peers.
+				s.handler.enableSyncedFeatures()
 				// A.97.3 (refs #894 #890 #165): a snapshot-restored mainnet/apothem
 				// node can reach FULL_SYNC at-tip with checkpointSyncNoState STILL set.
 				// Its fast-snapshot state was incomplete (missing trie nodes), so the
@@ -4046,8 +4084,19 @@ func (s *xdcSyncer) maybeRollbackOnUnknownAncestor(fromBlock uint64, peer *eth.P
 	// can only exist above the committed tip; clamping is both safe and sufficient.
 	// When CurrentFinalBlock is nil (V1 era / no commits yet) keep existing
 	// unclamped behaviour.
+	//
+	// BlockChain.SetHead refuses to go below the XDPoS committed block, and on a
+	// follower CurrentFinalBlock can be nil or lag behind it. Clamp to the higher
+	// of the two, or the rollback is refused on every attempt and the node loops
+	// on ErrUnknownAncestor above a non-canonical head (#2166).
+	finalN, haveFloor := uint64(0), false
 	if finalized := s.handler.chain.CurrentFinalBlock(); finalized != nil {
-		finalN := finalized.Number.Uint64()
+		finalN, haveFloor = finalized.Number.Uint64(), true
+	}
+	if lcb := s.handler.chain.LatestCommittedBlock(); lcb != nil && (!haveFloor || lcb.Number.Uint64() > finalN) {
+		finalN, haveFloor = lcb.Number.Uint64(), true
+	}
+	if haveFloor {
 		if target < finalN {
 			log.Debug("xdcSyncer: clamping rollback target to finalized block (refs #1667)",
 				"unclamped", target, "finalized", finalN,
@@ -6858,6 +6907,11 @@ func snapBlockComplete(db ethdb.Reader, hash common.Hash, num uint64, txHash com
 	if txHash != (common.Hash{}) {
 		check.TxHash = txHash
 	}
+	// The A.19 placeholder (downloader) is stored without a withdrawals list.
+	// That is our own record, not a peer's body: keep accepting it here.
+	if check.WithdrawalsHash != nil && body.Withdrawals == nil {
+		body.Withdrawals = types.Withdrawals{}
+	}
 	if !verifyBodyAgainstHeader(check, body) {
 		return false
 	}
@@ -6882,8 +6936,14 @@ func snapBlockComplete(db ethdb.Reader, hash common.Hash, num uint64, txHash com
 }
 
 // verifyBodyAgainstHeader returns true iff body's transaction root, uncle hash,
-// and (when the header has one) withdrawals root all match the header's committed
-// values.  A false return means the peer sent wrong data and must be tainted.
+// and withdrawals match the header's committed values.  A false return means the
+// peer sent wrong data and must be tainted.
+//
+// The withdrawals list must be present exactly when the header has a
+// WithdrawalsHash, as in upstream's downloader queue (DeliverBodies). A nil list
+// hashes to EmptyWithdrawalsHash, so the root check alone lets a body without
+// the list through to InsertChain, which then records a valid block as bad
+// ("missing withdrawals in block body"; reth-xdc on net2040, #1185258).
 func verifyBodyAgainstHeader(h *types.Header, body *types.Body) bool {
 	if types.DeriveSha(types.Transactions(body.Transactions), trie.NewStackTrie(nil)) != h.TxHash {
 		return false
@@ -6891,12 +6951,11 @@ func verifyBodyAgainstHeader(h *types.Header, body *types.Body) bool {
 	if types.CalcUncleHash(body.Uncles) != h.UncleHash {
 		return false
 	}
-	if h.WithdrawalsHash != nil {
-		if types.DeriveSha(types.Withdrawals(body.Withdrawals), trie.NewStackTrie(nil)) != *h.WithdrawalsHash {
-			return false
-		}
+	if h.WithdrawalsHash == nil {
+		return body.Withdrawals == nil
 	}
-	return true
+	return body.Withdrawals != nil &&
+		types.DeriveSha(types.Withdrawals(body.Withdrawals), trie.NewStackTrie(nil)) == *h.WithdrawalsHash
 }
 
 // bodyMatchesHeader decodes a wire body and runs verifyBodyAgainstHeader on it.

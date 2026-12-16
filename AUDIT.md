@@ -13,61 +13,95 @@ incident when "corrected".
 
 ## Provenance
 
-This `main` cut is **r14**. It is a filtered snapshot of the work repository, not a
-fork of it. r14 equals work `main` at `6fc8e8c2088b7f18264f5663036669d04fa7becf`.
+This `main` cut is **r15**. It is a filtered snapshot of the work repository, not a
+fork of it. r15 is work `main` at `c9091aceae466d625b9da5abe73866111e5b5953`
+**with the post-quantum lab work taken out**. Because of that, r15 does not equal
+any single work commit. The table and the list below say exactly what differs.
 
 | | |
 |---|---|
 | Work repository | `XDCIndia/go-ethereum` |
-| Work source of this cut | `6fc8e8c2088b7f18264f5663036669d04fa7becf` (`main`) |
-| Work release in this cut | **`v1.17.10-xdc.21`** = `58b2b042b1caa34cc8d2ee73f054cb98112c4505` |
-| Fixes after that tag, included | `5d6ba3664758643a0f96487dee8177ba789cd6e3`, `6fc8e8c2088b7f18264f5663036669d04fa7becf` |
-| Client version in this tree | `v1.17.10-xdc.21` (`version/version.go`, `Meta = "xdc.21"`) |
-| Previous public cut | r13 `6dc4de6202a19ecd672acd74e1552f0476fd88a6`, equal to work `v1.17.10-xdc.20` (`08d25cafd425d249cf213ea68e05866434399f0a`) |
+| Work source of this cut | `c9091aceae466d625b9da5abe73866111e5b5953` (`main`, 2026-12-16) |
+| Taken out | the 28 post-quantum lab commits listed below (chains 5051-5061 only) |
+| Client version in this tree | `v1.17.10-xdc.29` (`version/version.go`, `Meta = "xdc.29"`) |
+| Previous public cut | r14 = work `6fc8e8c2088b7f18264f5663036669d04fa7becf`, then the Hacken remediation (#104, #105, #106) and the XDPoSChain parity replay (#107) |
 | Upstream geth | `ethereum/go-ethereum` **v1.17.10** |
 
-In-scope paths match that work commit byte for byte. Paths left out are the same set
-as r13: new XDC test files, operator documentation and scripts, `CHANGELOG.md`, CI
-workflow files, and the private tooling and vendor reports named under
-[Disclosure](#disclosure-status--partial-stated-honestly). `.gitattributes`,
-`.golangci.yml`, `Dockerfile` and `.dockerignore` stay in their audit form. Work
-pull requests 1958 and 1959 are not on this commit and are not in r14.
+How the tree was made:
 
-```sh
-git fetch <source-remote> 6fc8e8c2088b7f18264f5663036669d04fa7becf
-git diff --stat FETCH_HEAD HEAD
-```
-
-### After r14: XDPoSChain parity fixes (2026-12-16)
-
-`main` also carries the Hacken remediation merged after r14 (#104, #106). On top of
-that, ten work commits are replayed one by one. They fix the flaws that the
-XDPoSChain-vs-XDC-Geth comparison found in XDC-Geth (work tracker
-XDCIndia/go-ethereum#2352). This is **not** a new full cut: in-scope paths do not equal
-any single work commit. Each replay commit names its work commit on a `Source:` line.
-
-| Work commit | Work PR | Change |
-|---|---|---|
-| `43f5e07c636ec9f19b1efbf0cff855b350be6fb7` | #2378 | Apothem producer holds the 420M gas plateau by default; miner tip floor is net of the base fee |
-| `29594423b54d8cb9b30da5d47968697bf669a6ac` | #2379 | `setFeeDefaults`: a London head without BaseFee is legacy (nil dereference) |
-| `8a602b11dcb47d14627e9812a9d7a268cccc25fc` | #2380 | Console `XDPoS` and `xdc` modules with real method names |
-| `03869b5053889486372e4a85a875e765d0787304` | #2381 | `XDPoS_getSnapshot` reports the V2 snapshot at V2 heights |
-| `11aca5c563c5955da737cb78e63d986c807503f7` | #2382 | discv4 ENRRequest/ENRResponse are packets 6/7, as XDPoSChain |
-| `2fcce11f3d2bba1eaa6e9b0436a8f8e627701733` | #2383 | XDPoSChain fields in `networkInformation` and `getRewardByAccount` |
-| `75691e1012668fede94726670da19f3c9a2337c1` | #2384 | Pause sealing when the bulk-sync epoch-switch recheck flags a header; document the relaxed window |
-| `e219bd505719ff4ee84cb040135c5ae3145b725e` | #2266 | Check the signing-tx nonce before finalising (net2040 halt) |
-| `62614e01be324b7c6b0477cff9715aa8e7b01963` | #2387 | Epoch-switch recheck keeps the entry when its penalty input window is not all local (no false forged report) |
-| `c9091aceae466d625b9da5abe73866111e5b5953` | #2388 | Freezer stores empty receipts for an empty block whose receipts entry is missing |
+1. Start from work `c9091acea`.
+2. Revert the 28 post-quantum commits, newest first. Four reverts conflicted with later
+   non-PQ work. Each was resolved to keep the non-PQ change:
+   - `consensus/XDPoS/api.go`: `XDPoS_getPqSchedule` is removed; the V2
+     `XDPoS_getSnapshot` path (#2381) stays.
+   - `consensus/XDPoS/engines/engine_v2/timeout.go` (twice): the single block-number
+     gap path (#2339) stays; the timeout is signed with the classic 65-byte signature
+     only.
+   - `timeout.go` imports: `slices` is removed because only PQ code used it.
+3. Copy the in-scope paths of that tree onto audit `main`, then run `go mod tidy`
+   (this removes `github.com/cloudflare/circl`, which only PQ code used).
 
 Filter as for r13 and r14: test files new to this tree are left out. Edits to test
-files that are already in the tree are kept. Two replays differ from their work commit
-because this tree lacks unrelated later work code. Their commit messages state the
-difference:
-- #2381: no `XDPoS_getPqSchedule` here.
-- #2383: no per-height reward-file dedup here.
+files already in the tree are kept, except five that call helpers which live in new
+(left-out) test files. Those five stay in their audit form:
+`gap_snapshot_proven_test.go`, `hacken_20645_qc_window_test.go`,
+`high_s_20608_test.go` (all in `consensus/XDPoS/engines/engine_v2`) and
+`eth/sync_xdc_20612_test.go`. `eth/sync_xdc_20610_receiptroot_test.go` is deleted
+because work moved the same test, unchanged, into `eth/sync_xdc_20610_test.go`.
+`eth/handler_xdc_20592_test.go` (audit-only) takes work's form of
+`TestF202620592FullQueueDisconnectsPeer`: since #2310 a peer is sent each BFT message
+once, so the test fills the queue with distinct votes, as work's `eth/handler_xdc_test.go` does.
+Operator documentation and scripts, `CHANGELOG.md`, CI workflow files, `build/`,
+`internal/build/`, `tools/`, and the audit forms of `.gitattributes`, `.golangci.yml`,
+`Dockerfile`, `Dockerfile.alltools`, `.dockerignore` and `README.md` stay as before.
 
-`go build ./...`, `go vet` and `go test` on `miner`, `internal/ethapi`,
-`consensus/XDPoS/...`, `p2p/discover/...`, `core/rawdb` and `console` pass on this tree.
+```sh
+git fetch <source-remote> c9091aceae466d625b9da5abe73866111e5b5953
+git diff --stat FETCH_HEAD HEAD   # differences = the PQ set, the filter, and the notes above
+```
+
+### Post-quantum lab commits not in r15
+
+These commits only act on the xOne post-quantum lab chains (5051-5061). They have not
+been audited and they are not in this tree. They stay in the work repository.
+
+| Work commit | Subject |
+|---|---|
+| `425172d1c` | conformance/pq-sig, consensus/XDPoS: add shared signature vectors and runner (#2385) |
+| `7415fe9f6` | crypto/pqsig, params, consensus/XDPoS: ecdsa+falcon1024 profile pair for the xOne lab chain 5061 (#2348) |
+| `af9e72772` | eth, params: advertise and check the xOneRS xprof capability on xOne PQ profile chains (#2347) |
+| `33b58ae28` | core, core/types, core/vm, crypto/leansphincs: lab-only EIP-8141 frame transactions (type 0x06) for the xOne PQ devnets 5051-5059 (#2346) |
+| `4b4086fb6` | core/vm, core: EIP-7851 SETSELFDELEGATE under Bogota on the xOne PQ devnets (#2345) |
+| `edb1c4f40` | core, core/types: lab-only type 0x50 for the xOne PQ devnets 5051-5059 (#2344) |
+| `5a35eb3ea` | crypto/pqsig, params, consensus/XDPoS: verify the xOne PQ networks 5051 to 5059 (#2336) |
+| `f96a7c8af` | consensus/XDPoS, cmd/geth: plan-5662 post-quantum candidate setting with no default (#2342) |
+| `b79c31131` | consensus/XDPoS: durable pq5662 signer record with restore floor (#2340) |
+| `6874c2581` | consensus/XDPoS: pin the pq5662 quorum and halt threshold by roster size (Closes #2321) (#2338) |
+| `4a95a3552` | consensus/XDPoS: test the pq5662 leaf rule and stride-4 timeout slot (#2337) |
+| `23b1a6a5c` | cmd/geth: pq-register --send skips roles already registered with this key (#2312) |
+| `0c4cc497e` | eth, engine_v2: refuse to mine without a usable PQ signer and check the loaded key against the registry (#2311) |
+| `0621ef032` | cmd/geth: pq-register --send mode for live chain PQ role key registration (Closes #2299) (#2306) |
+| `4abc92f9a` | params: pin the 5051 genesis XDPoS section to the fork table values (#2302) |
+| `ebea14a5e` | scripts/devnet-5052: 4-masternode chain 5052 hybrid PQ mint gate (step 5 of #2290) (#2295) |
+| `3e1e68726` | cmd/geth: pq-register and pq-check account sub-commands (step 4 of #2290) (#2294) |
+| `3a23654d9` | consensus/engine_v2: hybrid seal, vote and timeout signing (Refs #2290 step 3) |
+| `46b3dd8a9` | accounts/pqkeystore, cmd/geth: PQ keystore + account pq-keygen/pq-inspect (step 2 of #2290) |
+| `db7117fc9` | crypto/pqsig: add ML-DSA-65 sign and key-generation (step 1 of #2290) |
+| `ac083d3c3` | consensus/XDPoS/engines/engine_v2: verify chain 5051 hybrid QCs, votes and timeout certificates (#2288) |
+| `0481b7079` | consensus/XDPoS, core: verify the chain 5051 hybrid block seal from pqConsensusBlock (#2286) |
+| `c6668d29d` | p2p, ethstats: report the RLPx PQ mode and sessions to SkyNet (pq-transport) (#2287) |
+| `3bfb93e46` | params: test the 5051 round-50,000 v2 config the live nodes run (#2285) |
+| `15dd21058` | params, core, consensus/XDPoS: follow chain 5051 through block 2,699 (#2282) |
+| `95ba68e1c` | p2p, p2p/rlpx, cmd/utils, eth: add BEP-708 RLPx v5 hybrid handshake for chain 5051 (#2281) |
+| `1cadbe250` | core/vm, crypto/pqsig, params: add 0x0113 ML-DSA-65 and 0x0115 SLH-DSA verify precompiles for chain 5051 (#2279) |
+| `d980bdf5b` | docs/xdc: pq 5051 byte format and genesis (#2277) |
+
+### History before r15
+
+r14 equalled work `6fc8e8c`. After r14, `main` took the Hacken remediation
+(#104, #105, #106) and replayed ten XDPoSChain parity fixes one by one (#107, work
+tracker XDCIndia/go-ethereum#2352). r15 includes all of them, because work `c9091acea`
+contains them.
 
 ### Reproducibility limit — read this
 
@@ -84,7 +118,7 @@ record a published binary hash.
 ### Earlier review stack (not the current source)
 
 The commits described from [The v1.17.8 uplift](#the-v1178-uplift) downward were cut
-against an older source. Those refs are still published. They are not r14.
+against an older source. Those refs are still published. They are not r15.
 
 | | |
 |---|---|

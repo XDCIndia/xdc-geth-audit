@@ -10,6 +10,7 @@ package rawdb
 
 import (
 	"encoding/binary"
+	"fmt"
 	"math/big"
 
 	"github.com/ethereum/go-ethereum/common"
@@ -221,4 +222,53 @@ func WriteBFTCommittedBlock(db ethdb.KeyValueWriter, info *types.BlockInfo) {
 	if err := db.Put(bftCommittedBlockKey, data); err != nil {
 		log.Crit("Failed to persist BFT committed block", "err", err)
 	}
+}
+
+// ReadDBRecovered returns the unix time at which the LevelDB backing db was
+// rebuilt after corruption, and true when the recovery flag is set. A rebuild
+// drops unreadable keys without listing them, so a flagged database may have
+// lost the BFT safety state (XDC-HUNT-08).
+func ReadDBRecovered(db ethdb.KeyValueReader) (uint64, bool) {
+	data, err := db.Get(ethdb.RecoveredKey)
+	if err != nil || len(data) != 8 {
+		return 0, false
+	}
+	return binary.BigEndian.Uint64(data), true
+}
+
+// CheckBFTSafetyState returns an error when a BFT safety-state key exists but
+// cannot be read or decoded. The Read* accessors above return the safe default
+// for such a key, which looks the same as a key that was never written.
+func CheckBFTSafetyState(db ethdb.KeyValueReader) error {
+	len8 := func(b []byte) error {
+		if len(b) != 8 {
+			return fmt.Errorf("length %d, want 8", len(b))
+		}
+		return nil
+	}
+	for _, k := range []struct {
+		key    []byte
+		decode func([]byte) error
+	}{
+		{bftHighestVotedRoundKey, len8},
+		{bftHighestSelfMinedRoundKey, len8},
+		{bftLockQCKey, func(b []byte) error { return rlp.DecodeBytes(b, new(types.QuorumCert)) }},
+		{bftCommittedBlockKey, func(b []byte) error { return rlp.DecodeBytes(b, new(types.BlockInfo)) }},
+	} {
+		has, err := db.Has(k.key)
+		if err != nil {
+			return fmt.Errorf("BFT safety key %q: %w", k.key, err)
+		}
+		if !has {
+			continue
+		}
+		data, err := db.Get(k.key)
+		if err != nil {
+			return fmt.Errorf("BFT safety key %q: %w", k.key, err)
+		}
+		if err := k.decode(data); err != nil {
+			return fmt.Errorf("BFT safety key %q: %w", k.key, err)
+		}
+	}
+	return nil
 }

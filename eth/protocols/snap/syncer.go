@@ -167,8 +167,14 @@ func (s syncerV2Adapter) Progress() Progress {
 	}
 }
 
-// PeerCount is a no-op for snap/2 (not needed for heal path).
-func (s syncerV2Adapter) PeerCount() int { return 0 }
+// PeerCount reports peers registered on the snap/2 syncer. Heal-at-tip uses
+// this to decide whether a live syncer can run; a hard-coded zero made that
+// check a no-op whenever snap/2 was selected.
+func (s syncerV2Adapter) PeerCount() int {
+	s.lock.RLock()
+	defer s.lock.RUnlock()
+	return len(s.peers)
+}
 
 // OnTrieNodes is a no-op for snap/2, which heals via BALs rather than trie nodes.
 // Stale responses from snap/1 peers are silently ignored.

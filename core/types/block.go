@@ -194,6 +194,11 @@ func (h *Header) Size() common.StorageSize {
 	return headerSize + common.StorageSize(len(h.Extra)+len(h.Validators)+len(h.Validator)+len(h.Penalties)+(h.Difficulty.BitLen()+h.Number.BitLen()+baseFeeBits)/8)
 }
 
+// MaxHeaderExtraSize is the longest extra field SanityCheck lets through:
+// 200 KiB, so an XDPoS V2 header at the consensus cap (MaxV2ExtraSize in
+// consensus/XDPoS/utils) is not dropped by the downloader or fetcher first.
+const MaxHeaderExtraSize = 200 * 1024
+
 // SanityCheck checks a few basic things -- these checks are way beyond what
 // any 'sane' production values should hold, and can mainly be used to prevent
 // that the unbounded fields are stuffed with junk data to add processing
@@ -207,7 +212,7 @@ func (h *Header) SanityCheck() error {
 			return fmt.Errorf("too large block difficulty: bitlen %d", diffLen)
 		}
 	}
-	if eLen := len(h.Extra); eLen > 100*1024 {
+	if eLen := len(h.Extra); eLen > MaxHeaderExtraSize {
 		return fmt.Errorf("too large block extradata: size %d", eLen)
 	}
 	if h.BaseFee != nil {

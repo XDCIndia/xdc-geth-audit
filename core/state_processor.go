@@ -270,7 +270,7 @@ func (p *StateProcessor) Process(ctx context.Context, block *types.Block, stated
 		// rule, gated on TIPUpgradePenalty (F-2026-20641): before it (mainnet,
 		// legacy-profile nets; canonical XDPoSChain v2.7.1) the owner read at the
 		// start of the block applies to every tx; from it (Apothem 83,600,000;
-		// canonical v2.8.0 onward) it is read from state for each tx,
+		// canonical v2.8.0 onward, XDC-HUNT-35) it is read from state for each tx,
 		// so an owner change by an earlier tx applies to the fee of a later one.
 		coinbaseOwner := blockOwner
 		if config.IsTIPUpgradePenalty(blockNumber) {

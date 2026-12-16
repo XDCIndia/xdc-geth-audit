@@ -107,24 +107,23 @@ func TestF202620592FullQueueDisconnectsPeer(t *testing.T) {
 	defer stall.stopBFTSend()
 
 	h := makeBFTTestHandler(stall)
-	vote := &types.Vote{
-		ProposedBlockInfo: &types.BlockInfo{
-			Hash:   common.Hash{0x02},
-			Number: big.NewInt(1),
-			Round:  1,
-		},
+	// Distinct votes: a peer is sent each message once.
+	round := types.Round(0)
+	vote := func() *types.Vote {
+		round++
+		return testVote(round)
 	}
 	// Fill the queue. The sender blocks on the first write, which frees one slot,
 	// so a second burst is what leaves the queue full.
 	for i := 0; i < bftPeerSendQueueLen+2; i++ {
-		h.BroadcastVote(vote)
+		h.BroadcastVote(vote())
 	}
 	time.Sleep(20 * time.Millisecond)
 	for i := 0; i < 2; i++ {
-		h.BroadcastVote(vote)
+		h.BroadcastVote(vote())
 	}
 	time.Sleep(40 * time.Millisecond)
-	h.BroadcastVote(vote)
+	h.BroadcastVote(vote())
 
 	done := make(chan struct{})
 	go func() {

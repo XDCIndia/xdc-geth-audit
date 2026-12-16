@@ -148,6 +148,7 @@ type Config struct {
 	LogExportCheckpoints string // export log index checkpoints to file
 	StateHistory         uint64 `toml:",omitempty"` // The maximum number of blocks from head whose state histories are reserved.
 	TrienodeHistory      int64  `toml:",omitempty"` // Number of blocks from the chain head for which trienode histories are retained
+	StateIndexing        bool   `toml:",omitempty"` // Index the retained state/trienode histories to serve historical state RPC without archive mode
 
 	// The frequency of full-value encoding. For example, a value of 16 means
 	// that, on average, for a given trie node across its 16 consecutive historical

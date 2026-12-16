@@ -117,6 +117,20 @@ type XdcWorker struct {
 	// can skip the chainHeadCh event for our own block and avoid a second sign tx.
 	// Only accessed from the single update() goroutine; no locking needed.
 	lastSealedHash common.Hash
+
+	// lastSignHookNumber is the highest canonical block the import-time signing
+	// hook has already considered. signHookReady is false until that cursor has
+	// been seeded from the head at startup, so history imported before the
+	// worker was listening is not signed again. Refs #2015.
+	// Only accessed from the single update() goroutine; no locking needed.
+	signHookReady      bool
+	lastSignHookNumber uint64
+
+	// signedBlockHashes records blocks for which a signing tx was already
+	// submitted, so a second pass over the same block (batch walk, reorg that
+	// keeps the block, or the import hook after we sealed it) does not spend
+	// another nonce. Refs #2015.
+	signedBlockHashes map[common.Hash]struct{}
 }
 
 // NewXdcWorker constructs (but does not start) the XDPoS V2 production worker.
@@ -159,6 +173,9 @@ func (w *XdcWorker) Start(coinbase common.Address) {
 	log.Info("XDPoS2: block-production worker started", "coinbase", coinbase)
 }
 
+// Mining reports whether Start has been called and the loop is sealing.
+func (w *XdcWorker) Mining() bool { return w.mining.Load() == 1 }
+
 // Stop signals the update() loop to exit.  Does NOT close any channels.
 func (w *XdcWorker) Stop() {
 	w.mining.Store(0)
@@ -177,6 +194,14 @@ func (w *XdcWorker) update() {
 	w.chainHeadCh = make(chan core.ChainHeadEvent, 10)
 	w.chainHeadSub = w.miner.chain.SubscribeChainHeadEvent(w.chainHeadCh)
 	defer w.chainHeadSub.Unsubscribe()
+
+	// Seed the signing cursor at the current head. InsertChain emits one
+	// ChainHeadEvent per batch, so the hook walks forward from this cursor
+	// on each event (Refs #2015). Blocks already imported are not revisited.
+	if head := w.miner.chain.CurrentBlock(); head != nil && head.Number != nil {
+		w.lastSignHookNumber = head.Number.Uint64()
+	}
+	w.signHookReady = true
 
 	minePeriod := 2
 	timeout := time.NewTimer(time.Duration(minePeriod) * time.Second)
@@ -240,10 +265,10 @@ func (w *XdcWorker) update() {
 			// can't mint still accumulates sign-tx records via imported blocks,
 			// proving liveness and clearing the comeback penalty at the next
 			// epoch switch. Refs #894.
+			// One ChainHeadEvent covers the whole InsertChain batch. Walk every
+			// canonical sign block from the previous head, not only ev.Header.
 			if ev.Header != nil && w.mining.Load() == 1 {
-				if block := w.miner.chain.GetBlock(ev.Header.Hash(), ev.Header.Number.Uint64()); block != nil {
-					w.maybeBroadcastImportedSignTx(block)
-				}
+				w.considerImportedSignBlocks(ev.Header)
 			}
 			resetCh <- getResetTimeXDC(w.miner.chain, minePeriod)
 
@@ -1038,6 +1063,11 @@ func (w *XdcWorker) broadcastSigningTx(block *types.Block) {
 	if !isSignBlock(w.miner.chainConfig, block.Number()) {
 		return
 	}
+	if w.alreadySignedBlock(block.Hash()) {
+		log.Debug("XDPoS2: signing tx skipped — already submitted for this block",
+			"number", block.NumberU64(), "hash", block.Hash())
+		return
+	}
 	if w.accountManager == nil || w.txPool == nil {
 		log.Warn("XDPoS2: signing tx skipped — account manager or txpool not wired",
 			"number", block.NumberU64())
@@ -1070,7 +1100,9 @@ func (w *XdcWorker) broadcastSigningTx(block *types.Block) {
 		chainStateNonces{w.miner.chain}); err != nil {
 		log.Error("XDPoS2: failed to broadcast masternode signing tx",
 			"number", block.NumberU64(), "error", err)
+		return
 	}
+	w.rememberSignedBlock(block.Hash())
 }
 
 // chainStateNonces adapts *core.BlockChain to contracts.StateNonceReader so the
@@ -1099,17 +1131,106 @@ func (c chainStateNonces) ConfirmedNonce(addr common.Address) (uint64, bool) {
 	return statedb.GetNonce(addr), true
 }
 
+// considerImportedSignBlocks offers every canonical sign block from the last
+// block already considered up to head to maybeBroadcastImportedSignTx.
+//
+// InsertChain emits a single ChainHeadEvent for the last block of a batch
+// (core/blockchain.go). Signing only that header skips every earlier multiple
+// of MergeSignRange in the batch (Refs #2015). The walk is bounded by
+// signingFreshnessBound: a sign block older than that is stale and must not
+// be submitted. Own-sealed blocks, the candidate-pool check, and the
+// per-block duplicate guard stay inside maybeBroadcastImportedSignTx and
+// broadcastSigningTx.
+func (w *XdcWorker) considerImportedSignBlocks(head *types.Header) {
+	if head == nil || head.Number == nil {
+		return
+	}
+	headNum := head.Number.Uint64()
+	if !w.signHookReady {
+		// First observation: the worker was not listening for the blocks that
+		// produced this head. Record it and do not sign history.
+		w.lastSignHookNumber = headNum
+		w.signHookReady = true
+		return
+	}
+	if headNum < w.lastSignHookNumber {
+		// Canonical head moved backwards. Reconsider the freshness window of
+		// the new head so a sign block that changed hash can be signed once.
+		// alreadySignedBlock drops a block whose hash did not change.
+		floor := uint64(0)
+		if headNum > signingFreshnessBound {
+			floor = headNum - signingFreshnessBound
+		}
+		if floor == 0 {
+			w.lastSignHookNumber = 0
+		} else {
+			w.lastSignHookNumber = floor - 1
+		}
+	}
+	if w.miner == nil || w.miner.chain == nil || w.miner.chainConfig == nil {
+		if headNum > w.lastSignHookNumber {
+			w.lastSignHookNumber = headNum
+		}
+		return
+	}
+
+	start := w.lastSignHookNumber + 1
+	if headNum > signingFreshnessBound {
+		if floor := headNum - signingFreshnessBound; start < floor {
+			start = floor
+		}
+	}
+	for n := start; n <= headNum; n++ {
+		num := new(big.Int).SetUint64(n)
+		if !isSignBlock(w.miner.chainConfig, num) {
+			continue
+		}
+		block := w.miner.chain.GetBlockByNumber(n)
+		if block == nil {
+			log.Debug("XDPoS2: signing tx skipped — canonical sign block missing",
+				"number", n, "head", headNum)
+			continue
+		}
+		w.maybeBroadcastImportedSignTx(block)
+	}
+	if headNum > w.lastSignHookNumber {
+		w.lastSignHookNumber = headNum
+	}
+}
+
+// alreadySignedBlock reports whether a signing tx was already submitted for hash.
+func (w *XdcWorker) alreadySignedBlock(hash common.Hash) bool {
+	if w.signedBlockHashes == nil {
+		return false
+	}
+	_, ok := w.signedBlockHashes[hash]
+	return ok
+}
+
+// rememberSignedBlock records hash as already signed. The map stays small:
+// a signing tx is due only every MergeSignRange blocks.
+func (w *XdcWorker) rememberSignedBlock(hash common.Hash) {
+	if w.signedBlockHashes == nil {
+		w.signedBlockHashes = make(map[common.Hash]struct{})
+	}
+	if len(w.signedBlockHashes) > 1024 {
+		w.signedBlockHashes = make(map[common.Hash]struct{})
+	}
+	w.signedBlockHashes[hash] = struct{}{}
+}
+
 // maybeBroadcastImportedSignTx is the import-time signing hook (Fable advisory):
 // when a new canonical head arrives that we did NOT mint, opportunistically
-// broadcast a sign-tx for it IF our coinbase is in V2 NextEpochCandidates.
+// broadcast a sign-tx for it IF our coinbase is in the V2 candidate pool.
 // Mirrors XDPoSChain/eth/backend.go:270-286 (the V1 fetcher.signHook) so
 // candidates that are penalized and cannot mint can still accumulate sign-tx
 // records via imported blocks, satisfying the comeback rule.
 //
-// Gating intentionally uses NextEpochCandidates (the FULL registered set), NOT
-// the active masternodes set or IsAuthorisedAddress. A candidate is allowed to
-// sign for liveness even if penalty-excluded from the active set — that's the
-// whole point of the comeback path.
+// Gating uses the full candidate pool (active set plus penalties, or the
+// validator-contract list when the gap snapshot is below the snap pivot), NOT
+// the active masternodes set alone. A candidate is allowed to sign for
+// liveness even if penalty-excluded from the active set — that's the whole
+// point of the comeback path. Refs #2016.
 func (w *XdcWorker) maybeBroadcastImportedSignTx(block *types.Block) {
 	if w.coinbase == (common.Address{}) {
 		return
@@ -1119,10 +1240,12 @@ func (w *XdcWorker) maybeBroadcastImportedSignTx(block *types.Block) {
 	// is for the same block.  Sending a second sign tx wastes a nonce slot
 	// and can jam the pool.  Fixes F-2026-19640 / #1472.
 	if block.Hash() == w.lastSealedHash {
+		log.Debug("XDPoS2: signing tx skipped — block was sealed by this node",
+			"number", block.NumberU64(), "hash", block.Hash())
 		return
 	}
 	// Cheap gate first — block number must be a merge block (or pre-TIP2019).
-	if !isSignBlock(w.miner.chainConfig, block.Number()) {
+	if w.miner == nil || !isSignBlock(w.miner.chainConfig, block.Number()) {
 		return
 	}
 	if w.engine == nil {
@@ -1136,7 +1259,10 @@ func (w *XdcWorker) maybeBroadcastImportedSignTx(block *types.Block) {
 		parent := w.miner.chain.GetHeader(block.ParentHash(), block.NumberU64()-1)
 		if parent != nil && w.engine.IsAuthorisedAddress(w.miner.chain, parent, w.coinbase) {
 			w.broadcastSigningTx(block)
+			return
 		}
+		log.Debug("XDPoS2: signing tx skipped — coinbase is not a V1 masternode",
+			"number", block.NumberU64(), "coinbase", w.coinbase)
 		return
 	}
 	if w.engine.EngineV2 == nil {
@@ -1146,21 +1272,29 @@ func (w *XdcWorker) maybeBroadcastImportedSignTx(block *types.Block) {
 	if !ok {
 		return
 	}
-	snap, err := v2.GetSnapshot(w.miner.chain, block.Header())
-	if err != nil || snap == nil {
+	// CandidatePoolForSigning, not GetSnapshot: after fast/snap sync the gap
+	// snapshot below the pivot returns ErrV2SnapshotMissing (#1931) and a
+	// penalised candidate would never sign. The helper does not change what
+	// getSnapshot returns to penalty or header validation. Refs #2016.
+	pool, err := v2.CandidatePoolForSigning(w.miner.chain, block.Header(), "signing-hook")
+	if err != nil || len(pool) == 0 {
+		log.Debug("XDPoS2: signing tx skipped — V2 candidate pool unavailable",
+			"number", block.NumberU64(), "err", err)
 		return
 	}
 	inCandidates := false
-	// Use CandidatePool() (active set ∪ penalties) rather than NextEpochCandidates
-	// alone so a currently-penalized coinbase still self-detects and broadcasts
-	// its comeback (0x89) signing tx (matches canonical XDPoSChain).
-	for _, c := range snap.CandidatePool() {
+	// The pool is the active set plus penalties (and, below the pivot, the
+	// contract candidate list when that state exists) so a currently-penalized
+	// coinbase still broadcasts its comeback signing tx.
+	for _, c := range pool {
 		if c == w.coinbase {
 			inCandidates = true
 			break
 		}
 	}
 	if !inCandidates {
+		log.Debug("XDPoS2: signing tx skipped — coinbase is not in the candidate pool",
+			"number", block.NumberU64(), "coinbase", w.coinbase)
 		return
 	}
 	// Reuse existing broadcastSigningTx — it already handles the freshness gate,

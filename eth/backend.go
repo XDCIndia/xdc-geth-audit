@@ -344,6 +344,7 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 			Preimages:               config.Preimages,
 			StateHistory:            config.StateHistory,
 			TrienodeHistory:         config.TrienodeHistory,
+			StateIndexing:           config.StateIndexing,
 			NodeFullValueCheckpoint: config.NodeFullValueCheckpoint,
 			BinTrieGroupDepth:       config.BinTrieGroupDepth,
 			StateScheme:             scheme,

@@ -18,7 +18,7 @@ import (
 func TestF202619609LockFollowsTheCertifiedBlock(t *testing.T) {
 	// Build with no forensics processor. Setting the field after New races
 	// with watchForensics, which reads it from another goroutine.
-	eng, _ := newA894Engine(t)
+	eng, _ := newA894EngineForensics(t, nil)
 	eng.highestQuorumCert = &types.QuorumCert{ProposedBlockInfo: &types.BlockInfo{Round: 1, Number: big.NewInt(1)}}
 	eng.currentRound = 12
 	eng.highestVotedRound = 0
@@ -113,12 +113,12 @@ func restartEngine(eng *XDPoS_v2) {
 	eng.lockQuorumCert = nil
 }
 
-// TestF202619609RestartRaisesHighestQCToStoredLock restarts a node that held
+// TestXDCHunt54RestartRaisesHighestQCToStoredLock restarts a node that held
 // the certificate for its head B. The head header carries only the
 // certificate for B's parent. The stored lock must raise the highest
 // certificate to B, so the node builds on B and votes for a child of B.
-func TestF202619609RestartRaisesHighestQCToStoredLock(t *testing.T) {
-	eng, db := newA894Engine(t)
+func TestXDCHunt54RestartRaisesHighestQCToStoredLock(t *testing.T) {
+	eng, db := newA894EngineForensics(t, nil)
 	chain, head, lock := lockRestartFixture(t, eng, 4)
 	rawdb.WriteBFTLockQC(db, lock)
 	restartEngine(eng)
@@ -149,7 +149,7 @@ func TestF202619609RestartRaisesHighestQCToStoredLock(t *testing.T) {
 // TestXDCHunt54RestartIgnoresUnverifiedLock keeps the highest certificate at
 // the header certificate when the stored lock does not carry a quorum.
 func TestXDCHunt54RestartIgnoresUnverifiedLock(t *testing.T) {
-	eng, db := newA894Engine(t)
+	eng, db := newA894EngineForensics(t, nil)
 	chain, head, lock := lockRestartFixture(t, eng, 1)
 	rawdb.WriteBFTLockQC(db, lock)
 	restartEngine(eng)
@@ -169,7 +169,7 @@ func TestXDCHunt54RestartIgnoresUnverifiedLock(t *testing.T) {
 // certificate for its head. The highest certificate must not fall back to the
 // parent certificate in the head header.
 func TestXDCHunt37ReinitBFTKeepsHigherQC(t *testing.T) {
-	eng, _ := newA894Engine(t)
+	eng, _ := newA894EngineForensics(t, nil)
 	chain, head, held := lockRestartFixture(t, eng, 4)
 	restartEngine(eng)
 	eng.highestQuorumCert = held
