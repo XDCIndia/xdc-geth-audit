@@ -38,6 +38,35 @@ git fetch <source-remote> 6fc8e8c2088b7f18264f5663036669d04fa7becf
 git diff --stat FETCH_HEAD HEAD
 ```
 
+### After r14: XDPoSChain parity fixes (2026-12-16)
+
+`main` also carries the Hacken remediation merged after r14 (#104, #106). On top of
+that, eight work commits are replayed one by one. They fix the flaws that the
+XDPoSChain-vs-XDC-Geth comparison found in XDC-Geth (work tracker
+XDCIndia/go-ethereum#2352). This is **not** a new full cut: in-scope paths do not equal
+any single work commit. Each replay commit names its work commit on a `Source:` line.
+
+| Work commit | Work PR | Change |
+|---|---|---|
+| `43f5e07c636ec9f19b1efbf0cff855b350be6fb7` | #2378 | Apothem producer holds the 420M gas plateau by default; miner tip floor is net of the base fee |
+| `29594423b54d8cb9b30da5d47968697bf669a6ac` | #2379 | `setFeeDefaults`: a London head without BaseFee is legacy (nil dereference) |
+| `8a602b11dcb47d14627e9812a9d7a268cccc25fc` | #2380 | Console `XDPoS` and `xdc` modules with real method names |
+| `03869b5053889486372e4a85a875e765d0787304` | #2381 | `XDPoS_getSnapshot` reports the V2 snapshot at V2 heights |
+| `11aca5c563c5955da737cb78e63d986c807503f7` | #2382 | discv4 ENRRequest/ENRResponse are packets 6/7, as XDPoSChain |
+| `2fcce11f3d2bba1eaa6e9b0436a8f8e627701733` | #2383 | XDPoSChain fields in `networkInformation` and `getRewardByAccount` |
+| `75691e1012668fede94726670da19f3c9a2337c1` | #2384 | Pause sealing when the bulk-sync epoch-switch recheck flags a header; document the relaxed window |
+| `e219bd505719ff4ee84cb040135c5ae3145b725e` | #2266 | Check the signing-tx nonce before finalising (net2040 halt) |
+
+Filter as for r13 and r14: test files new to this tree are left out. Edits to test
+files that are already in the tree are kept. Two replays differ from their work commit
+because this tree lacks unrelated later work code. Their commit messages state the
+difference:
+- #2381: no `XDPoS_getPqSchedule` here.
+- #2383: no per-height reward-file dedup here.
+
+`go build ./...`, `go vet` and `go test` on `miner`, `internal/ethapi`,
+`consensus/XDPoS/...`, `p2p/discover/...` and `console` pass on this tree.
+
 ### Reproducibility limit — read this
 
 You get **tree equality, not binary reproduction.** `internal/version/vcs_buildinfo.go`
