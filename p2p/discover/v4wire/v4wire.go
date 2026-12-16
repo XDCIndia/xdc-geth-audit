@@ -45,6 +45,14 @@ const (
 	ENRResponsePacket // = 6
 )
 
+// XDC discv4 numbering, as in XDPoSChain p2p/discover/v4wire/v4wire.go:
+// 5 is PingXdc, so the EIP-868 ENRRequest and ENRResponse use 6 and 7.
+// Used when UseXDCPing is true (#2361).
+const (
+	XDCENRRequestPacket  = 6
+	XDCENRResponsePacket = 7
+)
+
 // XDC uses packet type 5 for ping instead of type 1.
 // When UseXDCPing is true:
 // - Outgoing pings use type 5 (ENRRequestPacket slot)
@@ -200,10 +208,20 @@ func (req *Neighbors) Name() string { return "NEIGHBORS/v4" }
 func (req *Neighbors) Kind() byte   { return NeighborsPacket }
 
 func (req *ENRRequest) Name() string { return "ENRREQUEST/v4" }
-func (req *ENRRequest) Kind() byte   { return ENRRequestPacket }
+func (req *ENRRequest) Kind() byte {
+	if UseXDCPing {
+		return XDCENRRequestPacket
+	}
+	return ENRRequestPacket
+}
 
 func (req *ENRResponse) Name() string { return "ENRRESPONSE/v4" }
-func (req *ENRResponse) Kind() byte   { return ENRResponsePacket }
+func (req *ENRResponse) Kind() byte {
+	if UseXDCPing {
+		return XDCENRResponsePacket
+	}
+	return ENRResponsePacket
+}
 
 // Expired checks whether the given UNIX time stamp is in the past.
 func Expired(ts uint64) bool {
@@ -242,23 +260,24 @@ func Decode(input []byte) (Packet, Pubkey, []byte, error) {
 	}
 
 	var req Packet
-	switch ptype := sigdata[0]; ptype {
-	case PingPacket:
+	switch ptype := sigdata[0]; {
+	case ptype == PingPacket:
 		req = new(Ping)
-	case PongPacket:
+	case ptype == PongPacket:
 		req = new(Pong)
-	case FindnodePacket:
+	case ptype == FindnodePacket:
 		req = new(Findnode)
-	case NeighborsPacket:
+	case ptype == NeighborsPacket:
 		req = new(Neighbors)
-	case ENRRequestPacket: // Also PingXDCPacket (5) - XDC uses this for ping
-		// XDC uses packet type 5 for ping, so try to decode as Ping first
-		if UseXDCPing {
-			req = new(Ping)
-		} else {
-			req = new(ENRRequest)
-		}
-	case ENRResponsePacket:
+	case UseXDCPing && ptype == ENRRequestPacket: // 5 = PingXdc
+		req = new(Ping)
+	case UseXDCPing && ptype == XDCENRRequestPacket:
+		req = new(ENRRequest)
+	case UseXDCPing && ptype == XDCENRResponsePacket:
+		req = new(ENRResponse)
+	case !UseXDCPing && ptype == ENRRequestPacket:
+		req = new(ENRRequest)
+	case !UseXDCPing && ptype == ENRResponsePacket:
 		req = new(ENRResponse)
 	default:
 		return nil, fromKey, hash, fmt.Errorf("unknown type: %d", ptype)

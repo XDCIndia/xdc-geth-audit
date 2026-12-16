@@ -506,13 +506,18 @@ func TestUDPv4_pingEndpointStatementRequiresBond(t *testing.T) {
 }
 
 // This test checks that EIP-868 requests work.
+// It runs with upstream numbering (ENR 5/6) and with XDC numbering (PingXdc 5,
+// ENR 6/7, as XDPoSChain), where ENR requests used to collide with PingXdc (#2361).
 func TestUDPv4_EIP868(t *testing.T) {
-	// XDC reuses packet type 5 for its ping (v4wire.UseXDCPing), which is the
-	// EIP-868 ENRRequest slot. Run this upstream test on the EIP-868 path.
-	saved := v4wire.UseXDCPing
-	v4wire.UseXDCPing = false
-	t.Cleanup(func() { v4wire.UseXDCPing = saved })
+	for _, xdc := range []bool{false, true} {
+		saved := v4wire.UseXDCPing
+		v4wire.UseXDCPing = xdc
+		testUDPv4EIP868(t)
+		v4wire.UseXDCPing = saved
+	}
+}
 
+func testUDPv4EIP868(t *testing.T) {
 	test := newUDPTest(t)
 	defer test.close()
 
