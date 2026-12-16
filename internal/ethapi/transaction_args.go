@@ -218,7 +218,11 @@ func (args *TransactionArgs) setFeeDefaults(ctx context.Context, b Backend, head
 	}
 
 	// Sanity check the non-EIP-1559 fee parameters.
-	isLondon := b.ChainConfig().IsLondon(head.Number)
+	// XDC activates London before EIP-1559 (mainnet 76,321,000-98,800,199,
+	// Apothem 61,290,000-71,549,999, custom chains with no Eip1559Block), and
+	// those heads have no BaseFee. Treat them as legacy, as XDPoSChain does by
+	// gating on EIP-1559; otherwise setLondonFeeDefaults reads a nil BaseFee (#2368).
+	isLondon := b.ChainConfig().IsLondon(head.Number) && head.BaseFee != nil
 	if args.GasPrice != nil && !eip1559ParamsSet {
 		// Zero gas-price is not allowed after London fork
 		if args.GasPrice.ToInt().Sign() == 0 && isLondon {
