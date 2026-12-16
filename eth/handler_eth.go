@@ -39,13 +39,13 @@ const maxNewBlockDelay = 30 * time.Second
 
 const (
 	// maxParkedNewBlocks bounds the future-timestamp blocks waiting on a timer,
-	// in total. Each peer may park one.
+	// in total. Each peer may park one (XDC-HUNT-02).
 	maxParkedNewBlocks = 16
 	// maxParkedNewBlockBytes bounds the encoded size of all parked blocks
 	// together (F-2026-20605); a NewBlock may be up to the 10 MB message cap.
 	maxParkedNewBlockBytes = 32 * 1024 * 1024
 	// maxInvalidNewBlocks is how many definitively invalid NewBlocks a peer may
-	// send before it is disconnected.
+	// send before it is disconnected (XDC-HUNT-03).
 	maxInvalidNewBlocks = 5
 	// maxTrackedInvalidPeers bounds the per-peer invalid-block counters.
 	maxTrackedInvalidPeers = 1024
@@ -213,6 +213,9 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 				peer.Log().Debug("XDPoS2: malformed Vote RLP, ignoring", "peer", peer.ID(), "err", err)
 				return nil // malformed — don't penalise peer, just drop
 			}
+			if vote.ProposedBlockInfo != nil {
+				(*handler)(h).markBFTKnown(peer.ID(), vote.Hash())
+			}
 			if err := h.bfter.Vote(peer.ID(), &vote); err != nil {
 				peer.Log().Debug("XDPoS2: Vote handler error", "peer", peer.ID(), "err", err)
 			}
@@ -227,6 +230,7 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 				peer.Log().Debug("XDPoS2: malformed Timeout RLP, ignoring", "peer", peer.ID(), "err", err)
 				return nil
 			}
+			(*handler)(h).markBFTKnown(peer.ID(), timeout.Hash())
 			if err := h.bfter.Timeout(peer.ID(), &timeout); err != nil {
 				peer.Log().Debug("XDPoS2: Timeout handler error", "peer", peer.ID(), "err", err)
 			}
@@ -240,6 +244,9 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 			if err := rlp.DecodeBytes(packet.SyncInfo, &syncInfo); err != nil {
 				peer.Log().Debug("XDPoS2: malformed SyncInfo RLP, ignoring", "peer", peer.ID(), "err", err)
 				return nil
+			}
+			if syncInfo.HighestQuorumCert != nil && syncInfo.HighestQuorumCert.ProposedBlockInfo != nil {
+				(*handler)(h).markBFTKnown(peer.ID(), syncInfo.Hash())
 			}
 			if err := h.bfter.SyncInfo(peer.ID(), &syncInfo); err != nil {
 				peer.Log().Debug("XDPoS2: SyncInfo handler error", "peer", peer.ID(), "err", err)
@@ -275,6 +282,14 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 		if block == nil {
 			return nil
 		}
+		// A body that does not match its header is the sender's encoding fault,
+		// not an invalid block: drop it before InsertChain records the hash as
+		// bad. Upstream's handleNewBlock did the same pre-check.
+		if !verifyBodyAgainstHeader(block.Header(), block.Body()) {
+			peer.Log().Debug("XDC NewBlock: body does not match header",
+				"block", block.NumberU64(), "hash", block.Hash())
+			return nil
+		}
 		// A block a little ahead of the local clock is early, not invalid. A v2.9.3
 		// V1 sealer gossips its block about 1 s before the block's timestamp. Handle
 		// it when it is due, as canonical XDPoSChain's fetcher does ("Receive future
@@ -282,8 +297,8 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 		// with ErrFutureBlock, so the assigned M2 never co-signs it and the
 		// un-co-signed block later arrives through the syncer.
 		if delay := time.Until(time.Unix(int64(block.Time()), 0)); delay > 0 && delay <= maxNewBlockDelay {
-			// Cheap checks first, so a peer cannot park junk
-			// (F-2026-20605): only a block at head or head+1 that we do not have and
+			// Cheap checks first, so a peer cannot park junk (XDC-HUNT-02,
+			// F-2026-20605): only a block at head or head+1 that we do not have and
 			// whose parent we know is worth waiting for. Each peer may park one at a
 			// time, the same block once, a few in total and a bounded number of bytes.
 			cur := h.chain.CurrentBlock()
@@ -378,7 +393,7 @@ func (h *ethHandler) Handle(peer *eth.Peer, packet eth.Packet) error {
 		}
 		// Check the header before InsertChain: InsertChain recovers every
 		// transaction sender first and writes a bad-block record on failure, a
-		// cost the sender chooses. The engine caches the result, so
+		// cost the sender chooses (XDC-HUNT-03). The engine caches the result, so
 		// the check in InsertChain is cheap after this.
 		if err := h.chain.Engine().VerifyHeader(h.chain, block.Header()); err != nil && isDefinitiveInvalidBlockError(err) {
 			peer.Log().Debug("XDC NewBlock: invalid header",

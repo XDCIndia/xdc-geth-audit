@@ -83,7 +83,7 @@ func TestV1DeferredFullIsAnErrorWhenNoEntryIsStale(t *testing.T) {
 
 // Entries at or below the head are stale (their block was passed without body
 // validation). The oldest of them makes room for a new checkpoint, so header-only
-// sync of V1 history keeps going. Entries above the head stay.
+// sync of V1 history keeps going. Entries above the head stay (#2084).
 func TestV1DeferredFullEvictsOnlyEntriesAtOrBelowHead(t *testing.T) {
 	adaptor, bc := deferredListSetup(t, 1800)
 	if got := bc.CurrentHeader().Number.Uint64(); got != 1800 {

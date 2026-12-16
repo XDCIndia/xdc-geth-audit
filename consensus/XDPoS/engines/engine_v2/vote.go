@@ -275,7 +275,7 @@ func (x *XDPoS_v2) voteHandler(chain consensus.ChainReader, voteMsg *types.Vote)
 		go x.ForensicsProcessor.DetectEquivocationInVotePool(voteMsg, x.votePool)
 		go func() {
 			if err := x.ForensicsProcessor.ProcessVoteEquivocation(chain, x, voteMsg); err != nil {
-				log.Error("[forensics] vote equivocation failed", "err", err)
+				x.logVoteForensicsErr(err)
 			}
 		}()
 	}

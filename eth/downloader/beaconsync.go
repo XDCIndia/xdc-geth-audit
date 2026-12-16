@@ -390,12 +390,10 @@ func (d *Downloader) fetchHeaders(from uint64) error {
 		//
 		// The gates are ANDed INSIDE beaconPivotMoverDecision rather than in
 		// this call site's condition, so the wiring is unit-testable — see
-		// item_b_wiring_xdc_test.go. That matters because the original merge
-		// wired the upstream gate to d.SnapSyncer, which is assigned
-		// snap.NewV1Syncer once and never reassigned and whose FrozenPivot() is
-		// hardwired `return nil` (eth/protocols/snap/syncer.go), making the gate
-		// a compile-time constant true. The live syncer is d.snapSyncer; always
-		// reach it through snapPivotFrozen().
+		// item_b_wiring_xdc_test.go. The gate reads d.snapSyncer through
+		// snapPivotFrozen(). SnapSyncer aliases that instance at construction,
+		// but tests replace snapSyncer afterwards, and an earlier merge read
+		// a separate idle snap/1 whose FrozenPivot was hardwired nil.
 		//
 		// !d.committed.Load() is NOT a no-op on the operator-pinned path:
 		// downloader.go sets committed=true when operatorPivotNumber <= origin,
@@ -513,6 +511,15 @@ func (d *Downloader) fetchHeaders(from uint64) error {
 	}
 }
 
+// snapPivotFrozen reports whether the selected snap state syncer (snap/1 or
+// snap/2) has bound itself to a frozen pivot. It reads d.snapSyncer so a
+// replacement after New is visible. SnapSyncer aliases snapSyncer only at
+// construction. Nil-tolerant: some tests construct a bare &Downloader{}.
+// Refs go-ethereum#1371 item B.
+func (d *Downloader) snapPivotFrozen() bool {
+	return d.snapSyncer != nil && d.snapSyncer.FrozenPivot() != nil
+}
+
 // beaconPivotMoverDecision is the pure decision function for the beacon/skeleton
 // pivot mover. It captures the "should we advance the pivot?" logic so that it
 // can be tested without constructing a live skeleton. Used by fetchHeaders.
@@ -527,17 +534,6 @@ func (d *Downloader) fetchHeaders(from uint64) error {
 //   - pivotNumber: current d.pivotHeader.Number.Uint64()
 //   - operatorPivotNumber: d.operatorPivotNumber (0 = dynamic path)
 //   - pivotFrozen: d.IsPivotFrozen()
-// snapPivotFrozen reports whether the SELECTED snap state syncer (snap/1 or
-// snap/2) has bound itself to a frozen pivot. It must read d.snapSyncer, the
-// syncer the downloader actually drives — NOT the exported d.SnapSyncer
-// accessor, which is unconditionally a snap/1 adapter whose FrozenPivot() is
-// hardwired nil (eth/protocols/snap/syncer.go:140). Reading the wrong field
-// makes the gate a compile-time constant. Refs go-ethereum#1371 item B.
-// Nil-tolerant: the A.97.1b tests construct a bare &Downloader{}.
-func (d *Downloader) snapPivotFrozen() bool {
-	return d.snapSyncer != nil && d.snapSyncer.FrozenPivot() != nil
-}
-
 func beaconPivotMoverDecision(headNumber, pivotNumber, operatorPivotNumber uint64, pivotFrozen, committed, snapPivotFrozen bool) (advance bool, refused bool, newNumber uint64) {
 	// Upstream gates (v1.17.5): once the pivot is committed the chain has a
 	// stateful head, and a snap/2 syncer with its own frozen pivot owns the

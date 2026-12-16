@@ -17,9 +17,19 @@
 package eth
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"math/big"
+	"os"
+	"strings"
 
+	"github.com/ethereum/go-ethereum/accounts"
+	"github.com/ethereum/go-ethereum/accounts/keystore"
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/common/hexutil"
+	"github.com/ethereum/go-ethereum/log"
+	"github.com/ethereum/go-ethereum/rpc"
 )
 
 // MinerAPI provides an API to control the miner.
@@ -55,4 +65,48 @@ func (api *MinerAPI) SetGasPrice(gasPrice hexutil.Big) bool {
 func (api *MinerAPI) SetGasLimit(gasLimit hexutil.Uint64) bool {
 	api.e.Miner().SetGasCeil(uint64(gasLimit))
 	return true
+}
+
+// StartSigner loads a validator key without a restart: it unlocks address,
+// which must already be in the node's keystore (--keystore, or a key file
+// dropped into the keystore directory), makes it the etherbase and starts
+// XDPoS block production, the same path as --mine --unlock at startup.
+//
+// The node reads the password from passwordFile, so the password is not part
+// of the request. The call is refused unless it arrives over IPC, even when
+// the miner namespace is enabled on HTTP or WebSocket.
+func (api *MinerAPI) StartSigner(ctx context.Context, address common.Address, passwordFile string) (bool, error) {
+	if rpc.PeerInfoFromContext(ctx).Transport != "ipc" {
+		return false, errors.New("miner_startSigner is only available over IPC")
+	}
+	if w := api.e.xdcWorker; w != nil && w.Mining() {
+		return false, errors.New("already mining")
+	}
+	data, err := os.ReadFile(passwordFile)
+	if err != nil {
+		return false, fmt.Errorf("read password file: %w", err)
+	}
+	password := strings.TrimRight(string(data), "\r\n")
+	if err := unlockKeystoreAccount(api.e.accountManager, address, password); err != nil {
+		return false, err
+	}
+	api.e.lock.Lock()
+	api.e.config.Miner.PendingFeeRecipient = address
+	api.e.lock.Unlock()
+	log.Info("XDPoS2: signer key hot-loaded", "address", address)
+	if err := api.e.StartMining(); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
+// unlockKeystoreAccount unlocks address in whichever keystore holds it.
+func unlockKeystoreAccount(am *accounts.Manager, address common.Address, password string) error {
+	for _, b := range am.Backends(keystore.KeyStoreType) {
+		ks := b.(*keystore.KeyStore)
+		if ks.HasAddress(address) {
+			return ks.Unlock(accounts.Account{Address: address}, password)
+		}
+	}
+	return fmt.Errorf("account %s not found in the keystore", address.Hex())
 }

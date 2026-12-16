@@ -147,7 +147,9 @@ func iterateTransactions(db ethdb.Database, from uint64, to uint64, reverse bool
 			var body types.Body
 			var result *blockTxHashes
 			if err := rlp.DecodeBytes(data.rlp, &body); err != nil {
-				log.Warn("Failed to decode block body", "block", data.number, "error", err)
+				if n, ok := bodyDecodeLog.allow(); ok {
+					log.Warn("Failed to decode block body", "block", data.number, "error", err, "suppressed", n)
+				}
 				result = &blockTxHashes{
 					number: data.number,
 					err:    err,
@@ -221,7 +223,9 @@ func indexTransactions(db ethdb.Database, from uint64, to uint64, interrupt chan
 			delivery := queue.PopItem()
 			lastNum = delivery.number
 			if delivery.err != nil {
-				log.Warn("Skipping tx indexing for block with missing/corrupt body", "block", delivery.number, "error", delivery.err)
+				if n, ok := txIndexSkipLog.allow(); ok {
+					log.Warn("Skipping tx indexing for block with missing/corrupt body", "block", delivery.number, "error", delivery.err, "suppressed", n)
+				}
 				continue
 			}
 			WriteTxLookupEntries(batch, delivery.number, delivery.hashes)

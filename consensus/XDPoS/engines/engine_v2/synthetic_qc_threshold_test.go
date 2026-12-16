@@ -74,6 +74,13 @@ func makeQCSignatures(t *testing.T, blockInfo *types.BlockInfo, gapNum uint64, k
 // storage, configured for Apothem-like epoch=900, gap=450.
 func newA894Engine(t *testing.T) (*XDPoS_v2, ethdb.Database) {
 	t.Helper()
+	return newA894EngineForensics(t, NewForensics())
+}
+
+// newA894EngineForensics is newA894Engine with the forensics processor
+// installed before watchForensics starts. nil leaves it off.
+func newA894EngineForensics(t *testing.T, forensics *Forensics) (*XDPoS_v2, ethdb.Database) {
+	t.Helper()
 	dir := t.TempDir()
 	lvl, err := leveldb.New(dir, 256, 0, "", false)
 	if err != nil {
@@ -101,7 +108,7 @@ func newA894Engine(t *testing.T) (*XDPoS_v2, ethdb.Database) {
 			},
 		},
 	}
-	eng := createEngine(cfg, db, nil, nil)
+	eng := createEngineWithForensics(cfg, db, nil, nil, forensics)
 	return eng, db
 }
 
@@ -126,8 +133,9 @@ func (m *mockChainForA894) GetHeaderByHash(h common.Hash) *types.Header {
 
 // gapNumForBlock computes the expected QC GapNumber for a proposed block at height N.
 // The formula mirrors verifyQC's gap check:
-//   epochSwitchNumber = N (synthetic path uses the gap block as the epoch switch),
-//   gapNumber = epochSwitchNumber - epochSwitchNumber%epoch - gap.
+//
+//	epochSwitchNumber = N (synthetic path uses the gap block as the epoch switch),
+//	gapNumber = epochSwitchNumber - epochSwitchNumber%epoch - gap.
 func gapNumForBlock(blockNum, epoch, gap uint64) uint64 {
 	epochSwitchNum := blockNum
 	g := epochSwitchNum - epochSwitchNum%epoch
@@ -290,9 +298,10 @@ func TestA894_SyntheticPath_MasternodesLen32(t *testing.T) {
 //
 // Production flow: block B (not the gap block) has QC over gap block G (82934550).
 // verifyQC(chain, QC_over_G, parentHeader=G, parents) →
-//   getEpochSwitchInfo(chain, G, G.Hash()) →
-//   G.ParentHash absent from chain → synthetic path → loadSnapshot(G.Hash()) →
-//   snap.ActiveLen()=32 → MasternodesLen=32 → threshold=21.344 → 22 sigs PASS.
+//
+//	getEpochSwitchInfo(chain, G, G.Hash()) →
+//	G.ParentHash absent from chain → synthetic path → loadSnapshot(G.Hash()) →
+//	snap.ActiveLen()=32 → MasternodesLen=32 → threshold=21.344 → 22 sigs PASS.
 //
 // So the snapshot is stored at gapHash=G.Hash(), and verifyQC is called with
 // parentHeader=G (the gap block itself) and proposedBlock.Hash=G.Hash().

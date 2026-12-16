@@ -64,6 +64,11 @@ type XDPoS_v2 struct {
 	isInitialized bool
 	whosTurn      common.Address
 
+	// Rate limiters for log lines that repeat on a node that cannot resolve
+	// its epoch or hold the voted blocks (#2209).
+	voteForensicsLog logLimiter
+	initialLog       logLimiter
+
 	// Caches
 	snapshots            *lru.Cache[common.Hash, *SnapshotV2]
 	signatures           *lru.Cache[common.Hash, common.Address]
@@ -136,6 +141,12 @@ type XDPoS_v2 struct {
 
 	// anchorWalk tracks the fast-sync anchor's parent-hash chain (F-2026-20645).
 	anchorWalk anchorWalk
+
+	// signingWarnMu guards signingWarnGaps, the once-per-gap log throttle for
+	// the node-local signing and txpool fallback below the snap pivot
+	// (Refs #2016). Header validation does not read these fields.
+	signingWarnMu   sync.Mutex
+	signingWarnGaps map[string]uint64
 }
 
 // markSelfMined records round as the highest round this node sealed. The
@@ -183,8 +194,16 @@ func NewIsolated(chainConfig *params.ChainConfig, db ethdb.Database, minePeriodC
 	return createEngine(chainConfig, db, minePeriodCh, newRoundCh)
 }
 
-// createEngine is the actual engine creation logic (extracted from New)
+// createEngine is the actual engine creation logic (extracted from New).
+// Forensics is installed before watchForensics starts.
 func createEngine(chainConfig *params.ChainConfig, db ethdb.Database, minePeriodCh chan int, newRoundCh chan types.Round) *XDPoS_v2 {
+	return createEngineWithForensics(chainConfig, db, minePeriodCh, newRoundCh, NewForensics())
+}
+
+// createEngineWithForensics is createEngine with the forensics processor
+// chosen by the caller. The field is set before watchForensics starts.
+// A nil processor leaves forensics off.
+func createEngineWithForensics(chainConfig *params.ChainConfig, db ethdb.Database, minePeriodCh chan int, newRoundCh chan types.Round, forensics *Forensics) *XDPoS_v2 {
 	config := chainConfig.XDPoS
 
 	// Get timeout config from V2 config
@@ -252,7 +271,7 @@ func createEngine(chainConfig *params.ChainConfig, db ethdb.Database, minePeriod
 		highestVotedRound:  types.Round(0),
 		highestCommitBlock: nil,
 
-		ForensicsProcessor: NewForensics(),
+		ForensicsProcessor: forensics,
 	}
 	go engine.watchForensics()
 
@@ -295,7 +314,7 @@ func (x *XDPoS_v2) UpdateParams(header *types.Header) {
 
 // notifyMinePeriod hands the latest mine period to the worker without
 // blocking and without a goroutine. A node that does not mine has no reader on
-// minePeriodCh, so a blocking send would leak one goroutine per call.
+// minePeriodCh, so a blocking send would leak one goroutine per call (#2102).
 // The channel holds one value; when it is full the stale value is replaced.
 func (x *XDPoS_v2) notifyMinePeriod(period int) {
 	if x.minePeriodCh == nil {
@@ -414,7 +433,7 @@ func (x *XDPoS_v2) ReinitBFT(chain consensus.ChainReader, header *types.Header) 
 		ProposedBlockInfo: &types.BlockInfo{},
 	}
 	err := x.initial(chain, header)
-	// F-2026-19609: the head header carries the certificate for its parent.
+	// XDC-HUNT-37: the head header carries the certificate for its parent.
 	// A node that already holds the certificate for the head itself must not
 	// fall back one block.
 	if prev != nil && prev.ProposedBlockInfo != nil && prev.ProposedBlockInfo.Hash != (common.Hash{}) &&
@@ -425,19 +444,19 @@ func (x *XDPoS_v2) ReinitBFT(chain consensus.ChainReader, header *types.Header) 
 }
 
 func (x *XDPoS_v2) initial(chain consensus.ChainReader, header *types.Header) error {
-	log.Warn("[initial] initializing v2 related parameters")
-
 	if x.highestQuorumCert.ProposedBlockInfo.Hash != (common.Hash{}) {
 		log.Info("[initial] Already initialized", "hash", x.highestQuorumCert.ProposedBlockInfo.Hash)
 		x.isInitialized = true
 		return nil
 	}
+	x.logInitialStart()
 
 	// Restore the persisted vote lock before processQC. The in-memory lock is
 	// nil on startup, and processQC would otherwise replace the stored lock
 	// with the head parent's certificate even when that certificate's round
 	// is lower or equal.
 	x.loadBFTSafetyState()
+	x.warnSafetyStateLoss()
 
 	var quorumCert *types.QuorumCert
 	var err error
@@ -634,7 +653,7 @@ func (x *XDPoS_v2) initial(chain consensus.ChainReader, header *types.Header) er
 // certified before shutdown. The lock is the certificate for the head, but the
 // head header only carries the certificate for its parent, so after a restart
 // highestQuorumCert sits one block below the lock. Every leader then builds a
-// sibling of the head and verifyVotingRule refuses it (F-2026-19609). The lock
+// sibling of the head and verifyVotingRule refuses it (XDC-HUNT-54). The lock
 // is raised only when its block is local and its signatures verify.
 func (x *XDPoS_v2) raiseHighestQCFromLock(chain consensus.ChainReader) {
 	lock := x.lockQuorumCert
@@ -681,6 +700,20 @@ func (x *XDPoS_v2) applyTimeoutParamsForHeader(header *types.Header) {
 		int(cfg.ExpTimeoutConfig.MaxExponent),
 	); err != nil {
 		log.Error("[initial] timeoutWorker.SetParams failed", "round", round, "err", err)
+	}
+}
+
+// warnSafetyStateLoss logs when the stored safety state may be missing: the
+// LevelDB was rebuilt (dropped keys are not listed) or a key cannot be decoded.
+// The accessors return round 0 for both, so without this line a lost voted
+// round is invisible (XDC-HUNT-08). It only logs.
+func (x *XDPoS_v2) warnSafetyStateLoss() {
+	if at, ok := rawdb.ReadDBRecovered(x.db); ok {
+		log.Error("[initial] database was recovered after corruption; BFT voted round, self-mined round and lock may be lost. Do not run a masternode on it until the chain has moved past the recovered head",
+			"recoveredAt", time.Unix(int64(at), 0))
+	}
+	if err := rawdb.CheckBFTSafetyState(x.db); err != nil {
+		log.Error("[initial] BFT safety state is unreadable; it is treated as not written", "err", err)
 	}
 }
 
@@ -1725,31 +1758,9 @@ func (x *XDPoS_v2) repairSnapshot(chain consensus.ChainReader, checkpointNumber 
 		if statedb, err := stateReader.StateAt(gapHeader.Root, gapHeader.Number, gapHeader.Time); err == nil {
 			candidates := state.GetCandidates(statedb)
 			if len(candidates) > 0 {
-				// Sort by stake descending to match v2.6.8 / UpdateMasternodesFromHeader behavior
-				type candidateStake struct {
-					addr  common.Address
-					stake *big.Int
-				}
-				cs := make([]candidateStake, 0, len(candidates))
-				for _, c := range candidates {
-					if c != (common.Address{}) {
-						cap := state.GetCandidateCap(statedb, c)
-						cs = append(cs, candidateStake{addr: c, stake: cap})
-					}
-				}
-				// Use the frozen Go-1.18 quicksort that canonical XDPoSChain uses
-				// (common/sort.Slice). Modern Go's stdlib sort.Slice is pdqsort, which
-				// produces a different ordering of ties — for devnet's many-equal-stake
-				// candidate pool, that ordering difference makes the top-N truncation
-				// disagree with canonical and triggers "validators not legit" at every
-				// V2 epoch switch.
-				xdc_sort.Slice(cs, func(i, j int) bool {
-					return cs[i].stake.Cmp(cs[j].stake) >= 0
-				})
-				sortedCandidates := make([]common.Address, len(cs))
-				for i, c := range cs {
-					sortedCandidates[i] = c.addr
-				}
+				// Zero slots dropped in array order, then the frozen Go 1.18 sort by
+				// stake, largest first, with >= (sortCandidatesByStake, #2325).
+				sortedCandidates := sortCandidatesByStake(statedb, candidates)
 				// Persist and cache the repaired snapshot with the FULL candidate
 				// pool (NextEpochCandidates) — exactly as UpdateMasternodesFromHeader
 				// stores it. calcMasternodes reads this pool and derives the active set.
@@ -2650,8 +2661,7 @@ func DecodeExtraFields(extra []byte, decoded *types.ExtraFields_v2) error {
 	if len(extra) < 1 {
 		return errors.New("extra too short")
 	}
-	// Canonical DecodeBytesExtraFields refuses an extra field above 20 KiB
-	// (consensus/XDPoS/utils/utils.go:80-84).
+	// Same cap as utils.DecodeBytesExtraFields (MaxV2ExtraSize, 200 KiB).
 	if len(extra) > utils.MaxV2ExtraSize {
 		return errors.New("extra field is too long")
 	}

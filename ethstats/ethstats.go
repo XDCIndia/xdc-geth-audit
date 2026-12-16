@@ -728,10 +728,44 @@ func (s *Service) reportBlock(conn *connWrapper, header *types.Header) error {
 		"id":    s.node,
 		"block": details,
 	}
+	// XDPoS v2: the highest committed block, as the legacy XDPoSChain client
+	// reports it. XDC SkyNet stores it as last_committed_number/round/hash.
+	if committed := latestCommitted(s.engine); committed != nil {
+		stats["latestCommittedBlockInfo"] = committed
+	}
 	report := map[string][]interface{}{
 		"emit": {"block", stats},
 	}
 	return conn.WriteJSON(report)
+}
+
+// committedBlockProvider is implemented by the XDPoS engine
+// (consensus/XDPoS.(*XDPoS).LatestCommittedBlock): the highest XDPoS v2
+// committed block, or nil before the first BFT commit.
+type committedBlockProvider interface {
+	LatestCommittedBlock() *types.BlockInfo
+}
+
+// latestCommittedBlockStats is the "latestCommittedBlockInfo" object of a
+// block report, field for field the one XDPoSChain sends.
+type latestCommittedBlockStats struct {
+	Number *big.Int    `json:"number"`
+	Hash   common.Hash `json:"hash"`
+	Round  uint64      `json:"round"`
+}
+
+// latestCommitted returns the committed block to report, or nil when the
+// engine is not XDPoS or nothing is committed yet (the field is then omitted).
+func latestCommitted(engine any) *latestCommittedBlockStats {
+	cp, ok := engine.(committedBlockProvider)
+	if !ok {
+		return nil
+	}
+	info := cp.LatestCommittedBlock()
+	if info == nil || info.Number == nil {
+		return nil
+	}
+	return &latestCommittedBlockStats{Number: info.Number, Hash: info.Hash, Round: uint64(info.Round)}
 }
 
 // assembleBlockStats retrieves any required metadata to report a single block

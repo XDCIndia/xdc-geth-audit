@@ -6,6 +6,7 @@ package engine_v2
 import (
 	"errors"
 	"fmt"
+	"math"
 	"strconv"
 	"strings"
 	"sync"
@@ -93,12 +94,6 @@ func (x *XDPoS_v2) VerifyTimeoutMessage(chain consensus.ChainReader, timeoutMsg 
 	if err != nil {
 		log.Warn("[VerifyTimeoutMessage] Signature verification failed", "error", err)
 		return false, err
-	}
-
-	if epochInfo, epochErr := x.getTCEpochInfo(chain, &types.TimeoutCert{Round: timeoutMsg.Round}); epochErr == nil {
-		if err := x.timeoutGapMatchesEpoch(chain, epochInfo, timeoutMsg.Round, timeoutMsg.GapNumber); err != nil {
-			return false, err
-		}
 	}
 
 	timeoutMsg.SetSigner(signer)
@@ -264,44 +259,9 @@ func (x *XDPoS_v2) onTimeoutPoolThresholdReached(chain consensus.ChainReader, po
 
 // sendTimeout sends a timeout message
 func (x *XDPoS_v2) sendTimeout(chain consensus.ChainReader) error {
-	// Calculate gap number
-	var gapNumber uint64
-	currentBlockHeader := chain.CurrentHeader()
-
-	isEpochSwitch, epochNum, err := x.isEpochSwitchAtRound(x.currentRound, currentBlockHeader)
+	gapNumber, err := x.timeoutGap(chain, chain.CurrentHeader(), x.currentRound)
 	if err != nil {
-		log.Error("[sendTimeout] isEpochSwitchAtRound error",
-			"currentRound", x.currentRound,
-			"error", err)
 		return err
-	}
-
-	if isEpochSwitch {
-		currentNumber := currentBlockHeader.Number.Uint64() + 1
-		gapNumber = currentNumber - currentNumber%x.config.Epoch
-		if gapNumber > x.config.Gap {
-			gapNumber -= x.config.Gap
-		} else {
-			gapNumber = 0
-		}
-		log.Debug("[sendTimeout] epoch switch",
-			"currentNumber", currentNumber,
-			"gapNumber", gapNumber)
-	} else {
-		epochSwitchInfo, err := x.getEpochSwitchInfo(chain, currentBlockHeader, currentBlockHeader.Hash())
-		if err != nil {
-			log.Error("[sendTimeout] Failed to get epoch switch info",
-				"currentRound", x.currentRound,
-				"epochNum", epochNum,
-				"error", err)
-			return err
-		}
-		gapNumber = epochSwitchInfo.EpochSwitchBlockInfo.Number.Uint64() - epochSwitchInfo.EpochSwitchBlockInfo.Number.Uint64()%x.config.Epoch
-		if gapNumber > x.config.Gap {
-			gapNumber -= x.config.Gap
-		} else {
-			gapNumber = 0
-		}
 	}
 
 	// Sign timeout
@@ -627,6 +587,37 @@ func (x *XDPoS_v2) processTC(chain consensus.ChainReader, timeoutCert *types.Tim
 	}
 
 	return nil
+}
+
+// timeoutGap is the gap a timeout for round signs, given the head. It comes
+// from a block number only, never from the round (issue #2323): the switch
+// block of the head's epoch, or head + 1 when round opens a new epoch (the
+// switch block does not exist yet). Both go through gapFromSwitch, the same
+// function the receive path (timeoutGapMatchesEpochAt) uses.
+func (x *XDPoS_v2) timeoutGap(chain consensus.ChainReader, head *types.Header, round types.Round) (uint64, error) {
+	isEpochSwitch, epochNum, err := x.isEpochSwitchAtRound(round, head)
+	if err != nil {
+		log.Error("[sendTimeout] isEpochSwitchAtRound error", "currentRound", round, "error", err)
+		return 0, err
+	}
+	if isEpochSwitch {
+		headNumber := head.Number.Uint64()
+		if headNumber == math.MaxUint64 {
+			return 0, fmt.Errorf("timeout gap: head %d + 1 overflows", headNumber)
+		}
+		gapNumber := x.gapFromSwitch(headNumber + 1)
+		log.Debug("[sendTimeout] epoch switch", "currentNumber", headNumber+1, "gapNumber", gapNumber)
+		return gapNumber, nil
+	}
+	epochSwitchInfo, err := x.getEpochSwitchInfo(chain, head, head.Hash())
+	if err != nil {
+		log.Error("[sendTimeout] Failed to get epoch switch info", "currentRound", round, "epochNum", epochNum, "error", err)
+		return 0, err
+	}
+	if epochSwitchInfo == nil || epochSwitchInfo.EpochSwitchBlockInfo == nil || epochSwitchInfo.EpochSwitchBlockInfo.Number == nil {
+		return 0, errors.New("timeout gap: epoch switch block of the head is unresolved")
+	}
+	return x.gapFromSwitch(epochSwitchInfo.EpochSwitchBlockInfo.Number.Uint64()), nil
 }
 
 // isEpochSwitchAtRound checks if a round is an epoch switch

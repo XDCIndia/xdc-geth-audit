@@ -23,8 +23,8 @@ func IsSyncCanceled(err error) bool {
 }
 
 // SnapProgress returns the progress of the snap state syncer the downloader
-// actually drives. The exported SnapSyncer field is a separate snap/1 instance
-// that never receives peers or work, so its Progress is always zero.
+// drives. That syncer is also exported as SnapSyncer. Reading snapSyncer here
+// follows a test that replaces the driven syncer after New.
 func (d *Downloader) SnapProgress() snap.Progress {
 	return d.snapSyncer.Progress()
 }

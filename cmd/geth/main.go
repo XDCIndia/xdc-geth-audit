@@ -103,6 +103,7 @@ var (
 		utils.LogExportCheckpointsFlag,
 		utils.StateHistoryFlag,
 		utils.TrienodeHistoryFlag,
+		utils.StateIndexingFlag,
 		utils.TrienodeHistoryFullValueCheckpointFlag,
 		utils.BinTrieGroupDepthFlag,
 		utils.LightKDFFlag,

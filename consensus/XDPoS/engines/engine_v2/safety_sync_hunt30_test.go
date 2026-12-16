@@ -30,7 +30,7 @@ func (d *syncSpyDB) SyncKeyValue() error {
 // round, the self-mined round and the lock are flushed to disk, and that a
 // failed flush stops the vote and the seal from leaving the node.
 func TestXDCHunt30SafetyStateIsSyncedBeforeVoteAndSeal(t *testing.T) {
-	eng, db := newA894Engine(t)
+	eng, db := newA894EngineForensics(t, nil)
 	spy := &syncSpyDB{Database: db}
 	eng.db = spy
 

@@ -111,6 +111,7 @@ if one is set.  Otherwise it prints the genesis from the datadir.`,
 			utils.LogExportCheckpointsFlag,
 			utils.StateHistoryFlag,
 			utils.TrienodeHistoryFlag,
+			utils.StateIndexingFlag,
 			utils.TrienodeHistoryFullValueCheckpointFlag,
 		}, utils.DatabaseFlags, utils.MetricsFlags, debug.Flags),
 		Before: func(ctx *cli.Context) error {

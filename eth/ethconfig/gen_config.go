@@ -38,6 +38,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 		LogExportCheckpoints    string
 		StateHistory            uint64                 `toml:",omitempty"`
 		TrienodeHistory         int64                  `toml:",omitempty"`
+		StateIndexing           bool                   `toml:",omitempty"`
 		NodeFullValueCheckpoint uint32                 `toml:",omitempty"`
 		StateScheme             string                 `toml:",omitempty"`
 		BinTrieGroupDepth       int                    `toml:",omitempty"`
@@ -101,6 +102,7 @@ func (c Config) MarshalTOML() (interface{}, error) {
 	enc.LogExportCheckpoints = c.LogExportCheckpoints
 	enc.StateHistory = c.StateHistory
 	enc.TrienodeHistory = c.TrienodeHistory
+	enc.StateIndexing = c.StateIndexing
 	enc.NodeFullValueCheckpoint = c.NodeFullValueCheckpoint
 	enc.StateScheme = c.StateScheme
 	enc.BinTrieGroupDepth = c.BinTrieGroupDepth
@@ -168,6 +170,7 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 		LogExportCheckpoints    *string
 		StateHistory            *uint64                `toml:",omitempty"`
 		TrienodeHistory         *int64                 `toml:",omitempty"`
+		StateIndexing           *bool                  `toml:",omitempty"`
 		NodeFullValueCheckpoint *uint32                `toml:",omitempty"`
 		StateScheme             *string                `toml:",omitempty"`
 		BinTrieGroupDepth       *int                   `toml:",omitempty"`
@@ -275,6 +278,9 @@ func (c *Config) UnmarshalTOML(unmarshal func(interface{}) error) error {
 	}
 	if dec.TrienodeHistory != nil {
 		c.TrienodeHistory = *dec.TrienodeHistory
+	}
+	if dec.StateIndexing != nil {
+		c.StateIndexing = *dec.StateIndexing
 	}
 	if dec.NodeFullValueCheckpoint != nil {
 		c.NodeFullValueCheckpoint = *dec.NodeFullValueCheckpoint

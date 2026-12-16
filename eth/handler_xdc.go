@@ -17,6 +17,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/common/lru"
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/eth/protocols/eth"
 	"github.com/ethereum/go-ethereum/log"
@@ -30,6 +32,50 @@ const bftPeerSendQueueLen = 32
 // votes, timeouts, syncInfo and blocks. The sender goroutine drains it first,
 // so forwarded traffic that fills the main queue cannot drop them (#2079).
 const bftPeerOwnQueueLen = 8
+
+// maxKnownBFTPerPeer is the number of BFT message hashes remembered per peer.
+const maxKnownBFTPerPeer = 1024
+
+// bftKnownSet is the set of vote, timeout and syncInfo hashes a peer is known to
+// have: it sent them to us, or we sent them to it. A relayed message is not sent
+// to a peer that has it, so a message never goes back to the peer it came from and
+// goes to each other peer at most once. The zero value is ready to use.
+type bftKnownSet struct {
+	mu   sync.Mutex
+	seen *lru.Cache[common.Hash, struct{}]
+}
+
+// markNew records hash and reports whether it was not known before.
+func (k *bftKnownSet) markNew(hash common.Hash) bool {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.seen == nil {
+		k.seen = lru.NewCache[common.Hash, struct{}](maxKnownBFTPerPeer)
+	}
+	if k.seen.Contains(hash) {
+		return false
+	}
+	k.seen.Add(hash, struct{}{})
+	return true
+}
+
+func (k *bftKnownSet) len() int {
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if k.seen == nil {
+		return 0
+	}
+	return k.seen.Len()
+}
+
+// markBFTKnown records that the peer has the BFT message with the given hash.
+// The inbound handler calls it before the message reaches the dispatcher, so the
+// relay that follows skips the sender.
+func (h *handler) markBFTKnown(id string, hash common.Hash) {
+	if p := h.peers.peer(id); p != nil {
+		p.bftKnown.markNew(hash)
+	}
+}
 
 // bftPeerSendFullTimeout is how long a peer's send queue may stay full before
 // the peer is disconnected. A peer that stops reading would otherwise hold
@@ -138,7 +184,8 @@ func (h *handler) enqueuePeerSend(p *ethPeer, code uint64, msg interface{}, own 
 	}
 }
 
-// BroadcastVote propagates a V2 consensus vote to all connected peers.
+// BroadcastVote propagates a V2 consensus vote to the connected peers that do
+// not have it yet (the peer it came from is one of those that have it).
 // Sends types.Vote directly so wire carries RLP(types.Vote), matching
 // XDPoSChain/eth/peer.go SendVote: p2p.Send(rw, VoteMsg, vote).
 // Our handleVoteMsg receive path decodes as rlp.RawValue and then
@@ -154,8 +201,11 @@ func (h *handler) BroadcastVote(vote *types.Vote) {
 	}
 	h.peers.lock.RUnlock()
 
+	hash := vote.Hash()
 	for _, p := range peers {
-		h.enqueuePeerSend(p, eth.VoteMsg, vote, false)
+		if p.bftKnown.markNew(hash) {
+			h.enqueuePeerSend(p, eth.VoteMsg, vote, false)
+		}
 	}
 	log.Debug("[XDC-P2P] Vote broadcast complete", "peers", len(peers), "round", vote.ProposedBlockInfo.Round)
 }
@@ -163,14 +213,17 @@ func (h *handler) BroadcastVote(vote *types.Vote) {
 // BroadcastOwn sends a vote, timeout or syncInfo that this node made itself.
 // It uses the priority queue of each peer, so forwarded messages do not drop it.
 func (h *handler) BroadcastOwn(msg interface{}) {
-	var code uint64
-	switch msg.(type) {
+	var (
+		code uint64
+		hash common.Hash
+	)
+	switch m := msg.(type) {
 	case *types.Vote:
-		code = eth.VoteMsg
+		code, hash = eth.VoteMsg, m.Hash()
 	case *types.Timeout:
-		code = eth.TimeoutMsg
+		code, hash = eth.TimeoutMsg, m.Hash()
 	case *types.SyncInfo:
-		code = eth.SyncInfoMsg
+		code, hash = eth.SyncInfoMsg, m.Hash()
 	default:
 		return
 	}
@@ -182,11 +235,15 @@ func (h *handler) BroadcastOwn(msg interface{}) {
 	h.peers.lock.RUnlock()
 
 	for _, p := range peers {
+		// Always sent, so a signer can repeat its own message after a stalled
+		// round. Recorded, so a copy that comes back is not relayed to this peer.
+		p.bftKnown.markNew(hash)
 		h.enqueuePeerSend(p, code, msg, true)
 	}
 }
 
-// BroadcastTimeout propagates a V2 consensus timeout to all connected peers.
+// BroadcastTimeout propagates a V2 consensus timeout to the connected peers that
+// do not have it yet.
 // Wire format: p2p.Send(TimeoutMsg, timeout) — matches XDPoSChain/eth/peer.go
 // SendTimeout which calls p2p.Send(rw, TimeoutMsg, timeout) directly.
 // Sending the struct directly ensures XDPoSChain peers decode with
@@ -202,13 +259,17 @@ func (h *handler) BroadcastTimeout(timeout *types.Timeout) {
 	}
 	h.peers.lock.RUnlock()
 
+	hash := timeout.Hash()
 	for _, p := range peers {
-		h.enqueuePeerSend(p, eth.TimeoutMsg, timeout, false)
+		if p.bftKnown.markNew(hash) {
+			h.enqueuePeerSend(p, eth.TimeoutMsg, timeout, false)
+		}
 	}
 	log.Debug("[XDC-P2P] Timeout broadcast complete", "peers", len(peers), "round", timeout.Round)
 }
 
-// BroadcastSyncInfo propagates V2 sync info to all connected peers.
+// BroadcastSyncInfo propagates V2 sync info to the connected peers that do not
+// have it yet.
 // Wire format: p2p.Send(SyncInfoMsg, syncInfo) — matches XDPoSChain/eth/peer.go
 // SendSyncInfo which calls p2p.Send(rw, SyncInfoMsg, syncInfo) directly.
 func (h *handler) BroadcastSyncInfo(syncInfo *types.SyncInfo) {
@@ -222,8 +283,11 @@ func (h *handler) BroadcastSyncInfo(syncInfo *types.SyncInfo) {
 	}
 	h.peers.lock.RUnlock()
 
+	hash := syncInfo.Hash()
 	for _, p := range peers {
-		h.enqueuePeerSend(p, eth.SyncInfoMsg, syncInfo, false)
+		if p.bftKnown.markNew(hash) {
+			h.enqueuePeerSend(p, eth.SyncInfoMsg, syncInfo, false)
+		}
 	}
 	log.Debug("[XDC-P2P] SyncInfo broadcast complete", "peers", len(peers))
 }

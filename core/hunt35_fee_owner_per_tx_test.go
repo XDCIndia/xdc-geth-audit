@@ -5,7 +5,7 @@
 //     block, before the tx loop: when tx 0 changes the owner, tx 1 still pays
 //     its fee to the old owner;
 //   - from TIPUpgradePenalty (Apothem 83,600,000; canonical v2.8.0 onward,
-//     and later) for each tx: tx 1 pays its fee to the new owner.
+//     XDC-HUNT-35 #2088) for each tx: tx 1 pays its fee to the new owner.
 
 package core
 

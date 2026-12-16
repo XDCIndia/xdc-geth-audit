@@ -508,6 +508,10 @@ func (f *Forensics) ProcessVoteEquivocation(chain consensus.ChainReader, engine 
 	return nil
 }
 
+// ErrForensicsAncestorMissing means a block on the path from a voted block to
+// the committed ancestor is not in the local chain.
+var ErrForensicsAncestorMissing = errors.New("forensics ancestor block not in local chain")
+
 func (f *Forensics) isExtendingFromAncestor(blockChainReader consensus.ChainReader, currentBlock *types.BlockInfo, ancestorBlock *types.BlockInfo) (bool, error) {
 	blockNumDiff := int(big.NewInt(0).Sub(currentBlock.Number, ancestorBlock.Number).Int64())
 
@@ -515,7 +519,7 @@ func (f *Forensics) isExtendingFromAncestor(blockChainReader consensus.ChainRead
 	for i := 0; i < blockNumDiff; i++ {
 		parentBlock := blockChainReader.GetHeaderByHash(nextBlockHash)
 		if parentBlock == nil {
-			return false, fmt.Errorf("could not find its parent block when checking whether currentBlock %v with hash %v is extending from the ancestorBlock %v", currentBlock.Number, currentBlock.Hash, ancestorBlock.Number)
+			return false, fmt.Errorf("%w: could not find its parent block when checking whether currentBlock %v with hash %v is extending from the ancestorBlock %v", ErrForensicsAncestorMissing, currentBlock.Number, currentBlock.Hash, ancestorBlock.Number)
 		} else {
 			nextBlockHash = parentBlock.ParentHash
 		}

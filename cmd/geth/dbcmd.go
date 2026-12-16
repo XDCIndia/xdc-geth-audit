@@ -39,6 +39,7 @@ import (
 	"github.com/ethereum/go-ethereum/core/types"
 	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/ethereum/go-ethereum/ethdb"
+	"github.com/ethereum/go-ethereum/ethdb/leveldb"
 	"github.com/ethereum/go-ethereum/ethdb/pebble"
 	"github.com/ethereum/go-ethereum/internal/tablewriter"
 	"github.com/ethereum/go-ethereum/log"
@@ -105,6 +106,7 @@ Remove blockchain and state databases`,
 			dbCheckStateContentCmd,
 			dbInspectHistoryCmd,
 			dbPebbleUpgradeCmd,
+			dbRecoverCmd,
 			dbImportBadBlocksCmd,
 		},
 	}
@@ -267,6 +269,25 @@ that it becomes compatible with Pebble v2. The upgrade process converts the
 database format to the oldest format supported by Pebble v2. It's not the
 one-way operation, instead, the database can still be opened by older versions
 of geth that use the pebble v1 library.`,
+	}
+	dbRecoverCmd = &cli.Command{
+		Action: dbRecover,
+		Name:   "recover",
+		Usage:  "Rebuild a LevelDB chaindata directory after a corrupt table",
+		Flags: slices.Concat([]cli.Flag{
+			utils.CacheFlag,
+			utils.CacheDatabaseFlag,
+			utils.FDLimitFlag,
+		}, utils.NetworkFlags, utils.DatabaseFlags),
+		Description: `This command rebuilds the LevelDB manifest for chaindata.
+Readable table entries are kept. Unreadable blocks, such as an SSTable data
+block whose checksum does not match, are dropped. The node must be stopped
+first. After recovery, start the node and let full sync refill any gap left
+by the dropped bytes. The command refuses a Pebble database.
+
+Running it on a healthy database rewrites the manifest and places every table
+in level 0, which makes reads slower until compaction finishes. Use it when
+the node crash-loops on "leveldb/table: corruption".`,
 	}
 )
 
@@ -567,6 +588,28 @@ func dbCompact(ctx *cli.Context) error {
 	}
 	log.Info("Stats after compaction")
 	showDBStats(db)
+	return nil
+}
+
+func dbRecover(ctx *cli.Context) error {
+	stack, _ := makeConfigNode(ctx)
+	defer stack.Close()
+
+	path := stack.ResolvePath("chaindata")
+	kind := rawdb.PreexistingDatabase(path)
+	if kind == "" {
+		return fmt.Errorf("no database found at %s", path)
+	}
+	if kind != rawdb.DBLeveldb {
+		return fmt.Errorf("database at %s is %s, not leveldb", path, kind)
+	}
+	cache := ctx.Int(utils.CacheFlag.Name) * ctx.Int(utils.CacheDatabaseFlag.Name) / 100
+	handles := utils.MakeDatabaseHandles(ctx.Int(utils.FDLimitFlag.Name))
+	log.Warn("Recovering LevelDB chaindata; unreadable blocks will be dropped", "path", path)
+	if err := leveldb.Recover(path, cache, handles); err != nil {
+		return err
+	}
+	log.Info("LevelDB recovery complete; start the node so full sync can refill any gap", "path", path)
 	return nil
 }
 

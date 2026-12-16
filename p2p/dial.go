@@ -46,6 +46,12 @@ const (
 	dialStatsLogInterval = 10 * time.Second // printed at most this often
 	dialStatsPeerLimit   = 3                // but not if more than this many dialed peers
 
+	// Config for the "Static nodes are not dialed" warning. It is printed once static
+	// nodes have been waiting for a free dial slot for staticStarvedGrace, and then at
+	// most once per staticStarvedLogInterval for as long as that lasts.
+	staticStarvedGrace       = 10 * time.Second
+	staticStarvedLogInterval = time.Minute
+
 	// Endpoint resolution is throttled with bounded backoff.
 	initialResolveDelay = 60 * time.Second
 	maxResolveDelay     = time.Hour
@@ -132,6 +138,13 @@ type dialScheduler struct {
 	// for logStats
 	lastStatsLog     mclock.AbsTime
 	doneSinceLastLog int
+
+	// for warnStaticStarved
+	starvedAlarm   *mclock.Alarm
+	starvedSince   mclock.AbsTime
+	lastStarvedLog mclock.AbsTime
+	isStarved      bool
+	starvedLogged  bool
 }
 
 type dialSetupFunc func(net.Conn, connFlag, *enode.Node) error
@@ -172,6 +185,7 @@ func newDialScheduler(config dialConfig, it enode.Iterator, setupFunc dialSetupF
 	d := &dialScheduler{
 		dialConfig:     cfg,
 		historyTimer:   mclock.NewAlarm(cfg.clock),
+		starvedAlarm:   mclock.NewAlarm(cfg.clock),
 		setupFunc:      setupFunc,
 		dnsLookupFunc:  net.DefaultResolver.LookupNetIP,
 		dialing:        make(map[enode.ID]*dialTask),
@@ -267,6 +281,7 @@ loop:
 		}
 		d.rearmHistoryTimer()
 		d.logStats()
+		d.warnStaticStarved()
 
 		select {
 		case node := <-nodesCh:
@@ -338,6 +353,9 @@ loop:
 		case <-d.historyTimer.C():
 			d.expireHistory()
 
+		case <-d.starvedAlarm.C():
+			// Nothing to do here, warnStaticStarved runs at the top of the loop.
+
 		case <-d.ctx.Done():
 			it.Close()
 			break loop
@@ -345,6 +363,7 @@ loop:
 	}
 
 	d.historyTimer.Stop()
+	d.starvedAlarm.Stop()
 	for range d.dialing {
 		<-d.doneCh
 	}
@@ -377,6 +396,43 @@ func (d *dialScheduler) logStats() {
 	}
 	d.doneSinceLastLog = 0
 	d.lastStatsLog = now
+}
+
+// warnStaticStarved logs a warning when static nodes are waiting to be dialed but every
+// outbound dial slot is already taken by a connected peer. Static nodes count against the
+// same outbound limit (MaxPeers / DialRatio) as dynamic dials, so with a small MaxPeers
+// the first connected static nodes can keep the remaining ones from ever being dialed.
+// Nothing else reports this: adding a static node succeeds either way.
+//
+// The warning waits for staticStarvedGrace, so that a node that is still starting up and
+// has not finished adding its static nodes reports the final counts, and is then
+// repeated at most once per staticStarvedLogInterval while the condition lasts.
+func (d *dialScheduler) warnStaticStarved() {
+	if len(d.staticPool) == 0 || d.dialPeers < d.maxDialPeers {
+		d.isStarved = false
+		d.starvedAlarm.Stop()
+		return
+	}
+	now := d.clock.Now()
+	if !d.isStarved {
+		d.isStarved = true
+		d.starvedSince = now
+	}
+	due := d.starvedSince.Add(staticStarvedGrace)
+	if d.starvedLogged && d.lastStarvedLog.Add(staticStarvedLogInterval) > due {
+		due = d.lastStarvedLog.Add(staticStarvedLogInterval)
+	}
+	if now < due {
+		d.starvedAlarm.Schedule(due)
+		return
+	}
+	d.starvedLogged = true
+	d.lastStarvedLog = now
+	d.starvedAlarm.Schedule(now.Add(staticStarvedLogInterval))
+	d.log.Warn("Static nodes are not dialed: all outbound dial slots are in use",
+		"static", len(d.static), "waiting", len(d.staticPool),
+		"dialSlots", d.maxDialPeers, "dialed", d.dialPeers,
+		"hint", "raise maxpeers (outbound slots are maxpeers/dialratio) or lower the number of static nodes")
 }
 
 // rearmHistoryTimer configures d.historyTimer to fire when the

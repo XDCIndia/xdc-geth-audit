@@ -792,6 +792,21 @@ func testBlobFetcher(t *testing.T, tt blobFetcherTest) {
 	fetcher.Start()
 	defer fetcher.Stop()
 
+	// held is true while the fetcher loop is paused after an iteration,
+	// waiting for the test to release it. Map checks run in that window.
+	var held bool
+	release := func() {
+		if held {
+			wait <- struct{}{}
+			held = false
+		}
+	}
+	syncStep := func() {
+		<-wait
+		held = true
+	}
+	defer release()
+
 	defer func() {
 		for {
 			select {
@@ -804,27 +819,26 @@ func testBlobFetcher(t *testing.T, tt blobFetcherTest) {
 
 	// Iterate through all the test steps and execute them
 	for i, step := range tt.steps {
-		// Clear the channel if anything is left over
-		for len(wait) > 0 {
-			<-wait
-		}
 		// Process the next step of the test
 		switch step := step.(type) {
 		case doBlobNotify:
+			release()
 			if err := fetcher.Notify(step.peer, step.hashes, step.custody); err != nil {
 				t.Errorf("step %d: failed to notify fetcher: %v", i, err)
 				return
 			}
-			<-wait
+			syncStep()
 
 		case doBlobEnqueue:
+			release()
 			if err := fetcher.Enqueue(step.peer, step.hashes, step.cells, step.custody); err != nil {
 				t.Errorf("step %d: failed to enqueue blobs: %v", i, err)
 				return
 			}
-			<-wait
+			syncStep()
 
 		case blobDoFunc:
+			release()
 			step(fetcher)
 
 		case isWaitingAvailability:
@@ -1050,16 +1064,21 @@ func testBlobFetcher(t *testing.T, tt blobFetcherTest) {
 			}
 
 		case doWait:
+			// Timers fire while the loop is paused. Release it only when at
+			// least one fired, and wait for the single settled step signal.
+			before := clock.ActiveTimers()
 			clock.Run(step.time)
-			if step.step {
-				<-wait
+			if clock.ActiveTimers() < before {
+				release()
+				syncStep()
 			}
 
 		case doDrop:
+			release()
 			if err := fetcher.Drop(string(step)); err != nil {
 				t.Errorf("step %d: %v", i, err)
 			}
-			<-wait
+			syncStep()
 
 		default:
 			t.Errorf("step %d: unknown step type %T", i, step)
