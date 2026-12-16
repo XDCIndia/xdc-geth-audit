@@ -27,7 +27,8 @@ var Modules = map[string]string{
 	"rpc":    RpcJs,
 	"txpool": TxpoolJs,
 	"dev":    DevJs,
-	"xdpos":  XDPoSJs,
+	"XDPoS":  XDPoSJs,
+	"xdc":    XDCJs,
 }
 
 const CliqueJs = `
