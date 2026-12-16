@@ -1,6 +1,38 @@
 // Copyright 2024 XDC Network
 // XDC sync speed optimization knobs
 
+// # Bulk-sync header verification relaxations (issue #2374)
+//
+// XDC-Geth relaxes consensus header checks during the initial sync window.
+// The window opens when XdcBulkSyncMode is true (downloader reports chain head
+// is far behind peers) or CheckpointSyncNoStateActive is true (fast-sync /
+// checkpoint-sync node whose state trie is not yet built). It closes once BOTH
+// flags are false. XDC_FORCE_FULL_VERIFY=1 bypasses the window entirely.
+//
+// Checks skipped while the window is open:
+//
+//   V1 headers (consensus/XDPoS/xdpos.go verifyHeaderLightV1):
+//     - Checkpoint extra-data signer-list vs. computed masternode set
+//     - Double-validation co-signer identity check (non-Apothem chains, epoch > 0)
+//
+//   V2 epoch-switch headers (engines/engine_v2/verifyHeader.go):
+//     - calcMasternodes failure is non-fatal; header.Validators / header.Penalties
+//       are trusted as-is when the gap snapshot is absent (bulk-sync fallback)
+//     - Validator-set mismatch tolerated (single-swap comeback rotation)
+//     - Penalty-set mismatch tolerated
+//
+//   Headers deferred for post-sync re-check (CertiK XDC-10, #1719):
+//     V2 epoch-switch headers whose calcMasternodes failed during bulk sync are
+//     added to engine_v2.XDPoS_v2.pendingSwitchRechecks. After each InsertChain
+//     batch, eth/sync_xdc.go calls RecheckDeferredSwitches: if calcMasternodes
+//     now succeeds and the lists diverge, the header is flagged as forged,
+//     SetHead rolls back, and XdcForkRecovering gates mining (#2374 fix).
+//
+// Recommendation for validators and archive nodes:
+//   Set XDC_FORCE_FULL_VERIFY=1 to disable all relaxations. The node will reject
+//   any header that strict XDPoSChain peers reject, at the cost of slower initial
+//   sync (snapshot fallback paths are disabled).
+
 package core
 
 import (
