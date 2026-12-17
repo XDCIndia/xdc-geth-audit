@@ -72,11 +72,13 @@ type FilterMaps struct {
 	disabled   bool
 	disabledCh chan struct{} // closed by indexer if disabled
 
-	closeCh        chan struct{}
-	closeWg        sync.WaitGroup
-	history        uint64
-	hashScheme     bool // use hashdb-safe delete range method
-	exportFileName string
+	closeCh         chan struct{}
+	closeWg         sync.WaitGroup
+	history         uint64
+	historyWindow   bool      // see Config.HistoryWindowStart
+	receiptsRetryAt time.Time // head rendering waits until then after missing receipts
+	hashScheme      bool      // use hashdb-safe delete range method
+	exportFileName  string
 	Params
 
 	db ethdb.KeyValueStore
@@ -223,6 +225,12 @@ type Config struct {
 	History  uint64 // number of historical blocks to index
 	Disabled bool   // disables indexing completely
 
+	// HistoryWindowStart starts a new index at the log history window
+	// (head - History) when no embedded checkpoint matches the chain, instead
+	// of at genesis. It is meant for chains without checkpoints (XDC); the
+	// index then has a local log value base, as with a history cutoff.
+	HistoryWindowStart bool
+
 	// This option enables the checkpoint JSON file generator.
 	// If set, the given file will be updated with checkpoint information.
 	ExportFileName string
@@ -249,6 +257,7 @@ func NewFilterMaps(db ethdb.KeyValueStore, initView *ChainView, historyCutoff, f
 		targetCh:          make(chan targetUpdate, 1),
 		blockProcessingCh: make(chan bool, 1),
 		history:           config.History,
+		historyWindow:     config.HistoryWindowStart,
 		disabled:          config.Disabled,
 		hashScheme:        config.HashScheme,
 		disabledCh:        make(chan struct{}),
@@ -410,21 +419,27 @@ func (f *FilterMaps) init() error {
 		cpList = checkpoints[bestIdx][:bestLen]
 		initBlockNumber = cpList[bestLen-1].BlockNumber
 	}
-	if initBlockNumber < f.historyCutoff {
+	cutoff := f.historyCutoff
+	if bestLen == 0 && f.historyWindow && f.history > 0 && f.targetView.HeadNumber() > f.history {
+		// No embedded checkpoint for this chain: start at the log history
+		// window rather than rendering every block from genesis.
+		cutoff = max(cutoff, f.targetView.HeadNumber()-f.history)
+	}
+	if initBlockNumber < cutoff {
 		// The receipts needed to start from the best checkpoint have been pruned,
 		// so the global log value index of the blocks after the cutoff cannot be
 		// known. Start at the cutoff block instead, as if it was the last block
 		// of epoch 0 with its first log value at the start of epoch 1.
-		if f.historyCutoff >= f.targetView.HeadNumber() {
+		if cutoff >= f.targetView.HeadNumber() {
 			return errors.New("cannot start indexing at history cutoff point after chain head")
 		}
 		cpList = checkpointList{{
-			BlockNumber: f.historyCutoff,
-			BlockId:     f.targetView.BlockId(f.historyCutoff),
+			BlockNumber: cutoff,
+			BlockId:     f.targetView.BlockId(cutoff),
 			FirstIndex:  uint64(f.firstEpochMap(1)) << f.logValuesPerMap,
 		}}
 		localBase = true
-		log.Info("Starting log index at history cutoff with a local log value index base", "block", f.historyCutoff)
+		log.Info("Starting log index at history cutoff with a local log value index base", "block", cutoff)
 		if f.exportFileName != "" {
 			log.Warn("Log index checkpoints cannot be exported from a local log value index base")
 		}
