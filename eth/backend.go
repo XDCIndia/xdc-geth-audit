@@ -460,6 +460,9 @@ func New(stack *node.Node, config *ethconfig.Config) (*Ethereum, error) {
 		Disabled:       config.LogNoHistory,
 		ExportFileName: config.LogExportCheckpoints,
 		HashScheme:     scheme == rawdb.HashScheme,
+		// XDC has no embedded log index checkpoints: start at the history
+		// window instead of indexing from genesis.
+		HistoryWindowStart: eth.blockchain.Config().XDPoS != nil,
 	}
 	chainView := eth.newChainView(eth.blockchain.CurrentBlock())
 	historyCutoff, _ := eth.blockchain.HistoryPruningCutoff()

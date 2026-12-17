@@ -43,6 +43,8 @@ const (
 
 var (
 	errChainUpdate = errors.New("rendered section of chain updated")
+	// errReceiptsNotFound reports receipts missing for a block being rendered.
+	errReceiptsNotFound = errors.New("receipts not found")
 )
 
 // mapRenderer represents a process that renders filter maps in a specified
@@ -100,7 +102,7 @@ func (f *FilterMaps) renderMapsFromSnapshot(cp *renderedMap) (*mapRenderer, erro
 	f.testSnapshotUsed = true
 	iter, err := f.newLogIteratorFromBlockDelimiter(cp.lastBlock, cp.headDelimiter)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create log iterator from block delimiter %d: %v", cp.lastBlock, err)
+		return nil, fmt.Errorf("failed to create log iterator from block delimiter %d: %w", cp.lastBlock, err)
 	}
 	return &mapRenderer{
 		f: f,
@@ -122,7 +124,7 @@ func (f *FilterMaps) renderMapsFromSnapshot(cp *renderedMap) (*mapRenderer, erro
 func (f *FilterMaps) renderMapsFromMapBoundary(firstMap, renderBefore uint32, startBlock, startLvPtr uint64) (*mapRenderer, error) {
 	iter, err := f.newLogIteratorFromMapBoundary(firstMap, startBlock, startLvPtr)
 	if err != nil {
-		return nil, fmt.Errorf("failed to create log iterator from map boundary %d: %v", firstMap, err)
+		return nil, fmt.Errorf("failed to create log iterator from map boundary %d: %w", firstMap, err)
 	}
 	return &mapRenderer{
 		f: f,
@@ -711,7 +713,7 @@ func (f *FilterMaps) newLogIteratorFromMapBoundary(mapIndex uint32, startBlock, 
 	// get block receipts
 	receipts := f.targetView.RawReceipts(startBlock)
 	if receipts == nil {
-		return nil, fmt.Errorf("receipts not found for start block %d", startBlock)
+		return nil, fmt.Errorf("%w for start block %d", errReceiptsNotFound, startBlock)
 	}
 	// initialize iterator at block start
 	l := &logIterator{
@@ -788,7 +790,7 @@ func (l *logIterator) next() error {
 		l.blockNumber++
 		l.receipts = l.chainView.RawReceipts(l.blockNumber)
 		if l.receipts == nil {
-			return fmt.Errorf("receipts not found for block %d", l.blockNumber)
+			return fmt.Errorf("%w for block %d", errReceiptsNotFound, l.blockNumber)
 		}
 		l.txIndex, l.logIndex, l.topicIndex, l.blockStart = 0, 0, 0, true
 	} else {

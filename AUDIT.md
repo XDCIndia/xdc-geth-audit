@@ -13,7 +13,14 @@ incident when "corrected".
 
 ## Provenance
 
-This `main` cut is **r16**. It is a filtered snapshot of the work repository, not a
+This `main` cut is **r17**: r16 (below) plus work commit
+`a361b3aa58fb8b9e3846f411831c478e8f69d02c` (work PR #2391). That commit starts the XDC
+log index at the log history window instead of genesis (XDC has no embedded filtermaps
+checkpoints), and retries missing receipts instead of disabling the index. Its four
+non-test files (`core/filtermaps/{filtermaps,indexer,map_renderer}.go`, `eth/backend.go`)
+applied cleanly; its new XDC test file is not copied, under the filter rule below.
+
+r16 is a filtered snapshot of the work repository, not a
 fork of it. r16 is work `main` at `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (the merge
 of upstream geth **v1.17.11**, work PR #2390) **with the post-quantum lab work taken
 out**, as in r15. It does not equal any single work commit.
@@ -21,7 +28,7 @@ out**, as in r15. It does not equal any single work commit.
 | | |
 |---|---|
 | Work repository | `XDCIndia/go-ethereum` |
-| Work source of this cut | `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (`main`, 2026-12-17) |
+| Work source of this cut | `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (`main`, 2026-12-17), plus `a361b3aa5` (#2391) for r17 |
 | Taken out | the 28 post-quantum lab commits listed below (chains 5051-5061 only) |
 | Client version in this tree | `v1.17.11-xdc.30` (`version/version.go`, `Meta = "xdc.30"`). The work tag is held until the mainnet fork-boundary replay passes. |
 | Previous public cut | r15 = work `c9091aceae466d625b9da5abe73866111e5b5953` minus PQ (#108) |

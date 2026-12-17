@@ -30,6 +30,10 @@ const (
 	headLogDelay = time.Second      // head indexing log info delay (do not log if finished faster)
 )
 
+// receiptsRetryDelay is how long head rendering waits before it retries after
+// receipts were missing (a variable so that tests can shorten it).
+var receiptsRetryDelay = time.Minute
+
 // indexerLoop initializes and updates the log index structure according to the
 // current targetView.
 func (f *FilterMaps) indexerLoop() {
@@ -58,7 +62,19 @@ func (f *FilterMaps) indexerLoop() {
 			}
 		}
 		if !f.targetHeadIndexed() {
-			if err := f.tryIndexHead(); err != nil && err != errChainUpdate {
+			if time.Now().Before(f.receiptsRetryAt) {
+				f.waitForTargetChange()
+				continue
+			}
+			if err := f.tryIndexHead(); errors.Is(err, errReceiptsNotFound) {
+				// Receipts can arrive after the indexer starts, for example
+				// while history is backfilled after a snap sync. Retry later
+				// instead of disabling the index for the life of the process.
+				log.Warn("Log index head rendering waiting for receipts", "error", err, "retry", receiptsRetryDelay)
+				f.receiptsRetryAt = time.Now().Add(receiptsRetryDelay)
+				f.waitForTargetChange()
+				continue
+			} else if err != nil && err != errChainUpdate {
 				f.disableForError("head rendering", err)
 				return
 			}
@@ -160,6 +176,13 @@ func (f *FilterMaps) WaitIdle() {
 // processing has been finished.
 func (f *FilterMaps) waitForNewHead() {
 	for !f.stop && (f.blockProcessing || f.targetHeadIndexed()) {
+		f.processSingleEvent(true)
+	}
+}
+
+// waitForTargetChange blocks until the target chain view changes.
+func (f *FilterMaps) waitForTargetChange() {
+	for view := f.targetView; !f.stop && f.targetView == view; {
 		f.processSingleEvent(true)
 	}
 }
