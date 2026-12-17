@@ -13,7 +13,21 @@ incident when "corrected".
 
 ## Provenance
 
-This `main` cut is **r18**: r17 plus work commit
+This `main` cut is **r19**: r18 plus three work commits, all applied cleanly:
+
+- `a59ef771bba8f596a151a7d7e8fe33cd9fd0622f` (work PR #2394, refs #2351). When the TD
+  backfill finds no total difficulty at its anchor block, it seeds the genesis TD again
+  instead of panicking at start. Its regression test is copied into the existing
+  `core/blockchain_xdc_td_test.go`.
+- `ee58b163688b252978a5cedd6ad67c129dae9b14` (work PR #2395). The XDC network names in
+  `params.NetworkNames` are now `xdc`, `apothem`, `xdcdevnet` and `xdcdevnet551`, with no
+  `-`, so ERA files can be read back. Its new XDC test files are not copied.
+- `cad5b9fc244847f4f0c16913f5f0487524c4bf14` (work PR #2396, fixes #2349). On chains other
+  than mainnet (50) and Apothem (51), a V2 block with a higher QC round than the head's
+  replaces the head on a shorter branch. Mainnet and Apothem fork choice does not change.
+  Its new XDC test file is not copied.
+
+r18 is r17 plus work commit
 `0a4388217c2c04ffd82cddfdfbe2f074419c445f` (work PR #2393, fixes #2392). That commit reads
 the history-tail placeholder check in `core/blockchain.go` in batches and logs its
 progress; a snap-synced node restarted during its history backfill took 7.7 minutes in
@@ -34,7 +48,7 @@ out**, as in r15. It does not equal any single work commit.
 | | |
 |---|---|
 | Work repository | `XDCIndia/go-ethereum` |
-| Work source of this cut | `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (`main`, 2026-12-17), plus `a361b3aa5` (#2391) for r17 and `0a4388217` (#2393) for r18 |
+| Work source of this cut | `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (`main`, 2026-12-17), plus `a361b3aa5` (#2391) for r17, `0a4388217` (#2393) for r18, and `a59ef771b` (#2394), `ee58b1636` (#2395), `cad5b9fc2` (#2396) for r19 |
 | Taken out | the 28 post-quantum lab commits listed below (chains 5051-5061 only) |
 | Client version in this tree | `v1.17.11-xdc.30` (`version/version.go`, `Meta = "xdc.30"`). The work tag is held until the mainnet fork-boundary replay passes. |
 | Previous public cut | r15 = work `c9091aceae466d625b9da5abe73866111e5b5953` minus PQ (#108) |

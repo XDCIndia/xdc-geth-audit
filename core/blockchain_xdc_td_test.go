@@ -255,3 +255,37 @@ func TestXDCTDBackfillGapBackoff(t *testing.T) {
 		}
 	}
 }
+
+// TestXDCTDBackfillMissingAnchorTD reproduces #2351: the genesis TD that the
+// backfill seeded is gone on a later pass (seen on a snap-synced datadir
+// started in full mode). The pass used to panic in big.Int.Set(nil); it must
+// seed genesis again and go on.
+func TestXDCTDBackfillMissingAnchorTD(t *testing.T) {
+	bc, _, _ := syntheticXDCBackfillChain(t, 3)
+	rawdb.DeleteCanonicalHash(bc.db, 1) // canonical gap: every pass stops at block 1
+	genesis := bc.Genesis()
+	tdKey := append(append(append([]byte("h"), make([]byte, 8)...), genesis.Hash().Bytes()...), 't')
+
+	sleeps := 0
+	orig := xdcTDBackfillSleep
+	defer func() { xdcTDBackfillSleep = orig }()
+	xdcTDBackfillSleep = func(bc *BlockChain, d time.Duration) {
+		sleeps++
+		if sleeps == 1 {
+			if err := bc.db.Delete(tdKey); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if sleeps == 3 {
+			bc.stopping.Store(true)
+		}
+	}
+	bc.xdcTDBackfill() // panicked on the second pass before the fix
+
+	if sleeps != 3 {
+		t.Fatalf("got %d passes, want 3", sleeps)
+	}
+	if td := rawdb.ReadTd(bc.db, genesis.Hash(), 0); td == nil || td.Cmp(genesis.Difficulty()) != 0 {
+		t.Fatalf("genesis TD = %v, want %v", td, genesis.Difficulty())
+	}
+}

@@ -801,8 +801,25 @@ func (bc *BlockChain) xdcTDBackfill() {
 			}
 		}
 
-		// Seed the in-memory running TD from the anchor (guaranteed in DB).
-		runTD := new(big.Int).Set(rawdb.ReadTd(bc.db, anchorHash, anchorNum))
+		// Seed the in-memory running TD from the anchor. The anchor TD can be
+		// missing (#2351: a snap-synced datadir started in full mode panicked
+		// here), so seed genesis again, or wait, instead of dereferencing nil.
+		anchorTD := rawdb.ReadTd(bc.db, anchorHash, anchorNum)
+		if anchorTD == nil {
+			anchorNum, anchorHash = 0, genHash
+			if genHeader := bc.GetHeaderByHash(genHash); genHeader != nil {
+				anchorTD = new(big.Int).Set(genHeader.Difficulty)
+				rawdb.WriteTd(bc.db, genHash, 0, anchorTD)
+				log.Warn("XDC TD backfill: anchor TD missing, seeded genesis again")
+			}
+		}
+		if anchorTD == nil {
+			log.Warn("XDC TD backfill: anchor TD and genesis header missing, retrying", "delay", delay)
+			xdcTDBackfillSleep(bc, delay)
+			delay = min(delay*2, maxDelay)
+			continue
+		}
+		runTD := new(big.Int).Set(anchorTD)
 		prevHash := anchorHash // canonical hash of the last-processed block
 
 		log.Debug("XDC TD backfill: starting pass", "from", anchorNum+1, "to", headNum)
@@ -2556,11 +2573,39 @@ func (bc *BlockChain) writeBlockWithState(block *types.Block, receipts []*types.
 // forkChoiceBeatsHead) moves the head to another branch only with a higher block:
 // a same-number sibling (an equivocation or a timeout re-proposal) stays a side
 // block until a child of it arrives.
+//
+// On devnets (any chain but mainnet 50 and Apothem 51) a block whose QC has a
+// higher round than the head's QC replaces the head even on a shorter branch
+// (#2349): after an unclean restart a node can hold a longer branch the others
+// lost, and the length rule kept it there with 0 peers. Mainnet and Apothem
+// keep the XDPoSChain length rule above.
 func (bc *BlockChain) keepsV2Head(block *types.Block, head *types.Header) bool {
 	cfg := bc.chainConfig.XDPoS
-	return cfg != nil && cfg.V2 != nil && cfg.V2.SwitchBlock != nil &&
-		block.Number().Cmp(cfg.V2.SwitchBlock) > 0 &&
-		block.ParentHash() != head.Hash() && block.NumberU64() <= head.Number.Uint64()
+	if cfg == nil || cfg.V2 == nil || cfg.V2.SwitchBlock == nil ||
+		block.Number().Cmp(cfg.V2.SwitchBlock) <= 0 ||
+		block.ParentHash() == head.Hash() || block.NumberU64() > head.Number.Uint64() {
+		return false
+	}
+	if id := bc.chainConfig.ChainID; id != nil && id.Cmp(params.XDCMainnetChainConfig.ChainID) != 0 && id.Cmp(params.XDCApothemChainConfig.ChainID) != 0 {
+		round, ok := v2QCRound(block.Header())
+		headRound, headOK := v2QCRound(head)
+		if ok && headOK && round > headRound {
+			return false
+		}
+	}
+	return true
+}
+
+// v2QCRound returns the round of the quorum certificate in a V2 header.
+func v2QCRound(h *types.Header) (types.Round, bool) {
+	if len(h.Extra) < 2 || h.Extra[0] != 2 {
+		return 0, false
+	}
+	var extra types.ExtraFields_v2
+	if err := rlp.DecodeBytes(h.Extra[1:], &extra); err != nil || extra.QuorumCert == nil || extra.QuorumCert.ProposedBlockInfo == nil {
+		return 0, false
+	}
+	return extra.QuorumCert.ProposedBlockInfo.Round, true
 }
 
 // writeBlockAndSetHead is the internal implementation of WriteBlockAndSetHead.

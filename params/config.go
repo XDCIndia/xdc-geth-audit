@@ -2002,12 +2002,15 @@ var (
 
 // NetworkNames are user friendly names to use in the chain spec banner.
 var NetworkNames = map[string]string{
-	MainnetChainConfig.ChainID.String():    "mainnet",
-	SepoliaChainConfig.ChainID.String():    "sepolia",
-	HoodiChainConfig.ChainID.String():      "hoodi",
-	XDCMainnetChainConfig.ChainID.String(): "xdc-mainnet",
-	XDCApothemChainConfig.ChainID.String(): "xdc-apothem",
-	XDCDevnetChainConfig.ChainID.String():  "xdc-devnet",
+	MainnetChainConfig.ChainID.String(): "mainnet",
+	SepoliaChainConfig.ChainID.String(): "sepolia",
+	HoodiChainConfig.ChainID.String():   "hoodi",
+	// XDC names have no "-": ERA files are named <network>-<epoch>-<root>.era1
+	// and internal/era.ReadDir splits on "-" (#2352, 5.2/5.7).
+	XDCMainnetChainConfig.ChainID.String():   "xdc",
+	XDCApothemChainConfig.ChainID.String():   "apothem",
+	XDCDevnetChainConfig.ChainID.String():    "xdcdevnet",
+	XDCDevnet551ChainConfig.ChainID.String(): "xdcdevnet551",
 }
 
 // ChainConfig is the core config which determines the blockchain settings.
