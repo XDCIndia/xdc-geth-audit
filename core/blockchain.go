@@ -1218,15 +1218,33 @@ func xdcGapFillPlaceholder(b []byte) bool {
 // ancient store for blocks [from, to) is nil or an XDC A.85 gap-fill placeholder
 // (the single byte 0x00). Any non-placeholder entry means real history exists
 // below the target and the node must run 'geth prune-history' instead.
+//
+// The range can cover the whole chain (100M+ blocks on mainnet), so it is read
+// in batches and reports progress (refs #2392: one item per read took ~8 min).
 func xdcIsPlaceholderRange(db ethdb.Database, from, to uint64) bool {
-	for number := from; number < to; number++ {
-		body, err := db.Ancient(rawdb.ChainFreezerBodiesTable, number)
-		if err != nil || (len(body) != 0 && !xdcGapFillPlaceholder(body)) {
-			return false
-		}
-		receipts, err := db.Ancient(rawdb.ChainFreezerReceiptTable, number)
-		if err != nil || (len(receipts) != 0 && !xdcGapFillPlaceholder(receipts)) {
-			return false
+	const batch = 100_000
+	var (
+		start  = time.Now()
+		logged = start
+	)
+	for _, table := range []string{rawdb.ChainFreezerBodiesTable, rawdb.ChainFreezerReceiptTable} {
+		for number := from; number < to; {
+			// Placeholders are at most one byte, so a full batch fits in
+			// batch bytes; a larger entry ends the batch early and fails below.
+			items, err := db.AncientRange(table, number, min(batch, to-number), batch)
+			if err != nil || len(items) == 0 {
+				return false
+			}
+			for _, item := range items {
+				if len(item) != 0 && !xdcGapFillPlaceholder(item) {
+					return false
+				}
+			}
+			number += uint64(len(items))
+			if time.Since(logged) > 8*time.Second {
+				log.Info("xdc: checking history tail placeholders", "table", table, "number", number, "to", to, "elapsed", common.PrettyDuration(time.Since(start)))
+				logged = time.Now()
+			}
 		}
 	}
 	return true
