@@ -46,7 +46,7 @@ func TestXDCxEmptyTxRouting(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		res, err := NewStateProcessor(bc).Process(context.Background(), block, statedb, nil, nil, vm.Config{DisableParallelExecution: true}, nil)
+		res, err := NewStateProcessor(bc).Process(context.Background(), block, statedb, nil, nil, vm.Config{DisableParallelExecution: true}, nil, nil)
 		return res, statedb.GetNonce(from), statedb.GetBalance(from).ToBig(), err
 	}
 	sign := func(to common.Address) *types.Transaction {

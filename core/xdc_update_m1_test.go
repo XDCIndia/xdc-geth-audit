@@ -70,7 +70,7 @@ func TestWriteBlockWithStateUpdatesM1AtV1Gap(t *testing.T) {
 				Difficulty: big.NewInt(1),
 				Time:       genesis.Time + 1,
 			})
-			if err := chain.writeBlockWithState(block, nil, statedb); err != nil {
+			if err := chain.writeBlockWithState(block, nil, statedb, nil); err != nil {
 				t.Fatal(err)
 			}
 			if got := len(rec.calls) == 1; got != tc.called {

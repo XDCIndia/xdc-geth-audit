@@ -1632,6 +1632,10 @@ func (pool *LegacyPool) runReorg(done chan struct{}, reset *txpoolResetRequest, 
 				promoteAddrs = append(promoteAddrs, addr)
 			}
 		}
+		// Restore pending nonce overrides before promoting queued transactions.
+		for addr, list := range pool.pending {
+			pool.pendingNonces.set(addr, max(pool.pendingNonces.get(addr), list.LastElement().Nonce()+1))
+		}
 
 		if resetOK {
 			// Nonces were reset, discard any events that became stale

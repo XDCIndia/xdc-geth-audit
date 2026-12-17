@@ -78,12 +78,12 @@ func (bc *BlockChain) ReexecuteAndValidateRange(nBlocks uint64) error {
 			return fmt.Errorf("ReexecuteAndValidateRange: StateAt block %d parent: %w", num, err)
 		}
 
-		res, err := bc.processor.Process(context.Background(), blk, statedb, bc.jumpDestCache, bc.precompileCache, vm.Config{}, nil)
+		res, err := bc.processor.Process(context.Background(), blk, statedb, bc.jumpDestCache, bc.precompileCache, vm.Config{}, nil, nil)
 		if err != nil {
 			return fmt.Errorf("ReexecuteAndValidateRange: Process block %d: %w", num, err)
 		}
 
-		if err := bc.validator.ValidateState(blk, statedb, res, false); err != nil {
+		if err := bc.validator.ValidateState(blk, statedb, res, false, nil); err != nil {
 			return fmt.Errorf("ReexecuteAndValidateRange: ValidateState block %d: %w", num, err)
 		}
 	}

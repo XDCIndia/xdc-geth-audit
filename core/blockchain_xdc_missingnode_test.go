@@ -20,7 +20,7 @@ import (
 // block_validator wraps statedb.Error() inside "invalid merkle root".
 type missingNodeValidator struct{ Validator }
 
-func (v missingNodeValidator) ValidateState(*types.Block, *state.StateDB, *ProcessResult, bool) error {
+func (v missingNodeValidator) ValidateState(*types.Block, *state.StateDB, *ProcessResult, bool, *ValidateStats) error {
 	return fmt.Errorf("invalid merkle root: %w", &trie.MissingNodeError{NodeHash: common.Hash{0x01}})
 }
 
