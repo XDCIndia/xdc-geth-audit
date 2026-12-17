@@ -13,35 +13,45 @@ incident when "corrected".
 
 ## Provenance
 
-This `main` cut is **r15**. It is a filtered snapshot of the work repository, not a
-fork of it. r15 is work `main` at `c9091aceae466d625b9da5abe73866111e5b5953`
-**with the post-quantum lab work taken out**. Because of that, r15 does not equal
-any single work commit. The table and the list below say exactly what differs.
+This `main` cut is **r16**. It is a filtered snapshot of the work repository, not a
+fork of it. r16 is work `main` at `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (the merge
+of upstream geth **v1.17.11**, work PR #2390) **with the post-quantum lab work taken
+out**, as in r15. It does not equal any single work commit.
 
 | | |
 |---|---|
 | Work repository | `XDCIndia/go-ethereum` |
-| Work source of this cut | `c9091aceae466d625b9da5abe73866111e5b5953` (`main`, 2026-12-16) |
+| Work source of this cut | `149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f` (`main`, 2026-12-17) |
 | Taken out | the 28 post-quantum lab commits listed below (chains 5051-5061 only) |
-| Client version in this tree | `v1.17.10-xdc.29` (`version/version.go`, `Meta = "xdc.29"`) |
-| Previous public cut | r14 = work `6fc8e8c2088b7f18264f5663036669d04fa7becf`, then the Hacken remediation (#104, #105, #106) and the XDPoSChain parity replay (#107) |
-| Upstream geth | `ethereum/go-ethereum` **v1.17.10** |
+| Client version in this tree | `v1.17.11-xdc.30` (`version/version.go`, `Meta = "xdc.30"`). The work tag is held until the mainnet fork-boundary replay passes. |
+| Previous public cut | r15 = work `c9091aceae466d625b9da5abe73866111e5b5953` minus PQ (#108) |
+| Upstream geth | `ethereum/go-ethereum` **v1.17.11** (merged here as a real merge, so `git merge-base HEAD v1.17.11` is the tag) |
 
-How the tree was made:
+How r16 was made:
 
-1. Start from work `c9091acea`.
-2. Revert the 28 post-quantum commits, newest first. Four reverts conflicted with later
-   non-PQ work. Each was resolved to keep the non-PQ change:
-   - `consensus/XDPoS/api.go`: `XDPoS_getPqSchedule` is removed; the V2
-     `XDPoS_getSnapshot` path (#2381) stays.
-   - `consensus/XDPoS/engines/engine_v2/timeout.go` (twice): the single block-number
-     gap path (#2339) stays; the timeout is signed with the classic 65-byte signature
-     only.
-   - `timeout.go` imports: `slices` is removed because only PQ code used it.
-3. Copy the in-scope paths of that tree onto audit `main`, then run `go mod tidy`
-   (this removes `github.com/cloudflare/circl`, which only PQ code used).
+1. On audit `main` (r15), merge the upstream tag `v1.17.11` with the r15 tree kept.
+2. Apply the work delta `c9091acea..149aaaa91` (the v1.17.11 merge and its follow-ups) to
+   the in-scope paths, three-way. Six files conflicted, each only where the work side
+   also touches PQ code. Each keeps the upstream/XDC change and drops the PQ part:
+   `cmd/utils/flags.go` (QUIC browser peers kept, `--rlpx.pq` dropped),
+   `core/state/statedb.go` (`AccessEvents` removed with upstream's binary trie;
+   `ClearTransientStorage` is PQ-only), `eth/backend.go` (upstream `webtx` protocol kept,
+   `xprof` dropped), `go.mod` (PQ modules dropped), `p2p/server.go` (upstream
+   `transportHello` identity check and QUIC kept; RLPx PQ session code dropped),
+   `params/config.go` (`IsEIP170` added; `IsPQ*` rules dropped).
+3. `go mod tidy`.
 
-Filter as for r13 and r14: test files new to this tree are left out. Edits to test
+After this, every in-scope non-test path equals work `149aaaa91` except 21 files, and
+in each of those the difference is the same PQ removal as in r15 (checked file by file
+against the r15 difference).
+
+```sh
+git fetch <source-remote> 149aaaa915d47bd2955a5d4fa7efdfe1f1a2369f
+git diff --stat FETCH_HEAD HEAD   # differences = the PQ set, the filter, and the notes here
+```
+
+Filter as for r13 and r14: XDC test files new to this tree are left out (test files that
+upstream v1.17.11 adds come in with the upstream merge). Edits to test
 files already in the tree are kept, except five that call helpers which live in new
 (left-out) test files. Those five stay in their audit form:
 `gap_snapshot_proven_test.go`, `hacken_20645_qc_window_test.go`,
@@ -60,7 +70,7 @@ git fetch <source-remote> c9091aceae466d625b9da5abe73866111e5b5953
 git diff --stat FETCH_HEAD HEAD   # differences = the PQ set, the filter, and the notes above
 ```
 
-### Post-quantum lab commits not in r15
+### Post-quantum lab commits not in r15 or r16
 
 These commits only act on the xOne post-quantum lab chains (5051-5061). They have not
 been audited and they are not in this tree. They stay in the work repository.
@@ -118,7 +128,7 @@ record a published binary hash.
 ### Earlier review stack (not the current source)
 
 The commits described from [The v1.17.8 uplift](#the-v1178-uplift) downward were cut
-against an older source. Those refs are still published. They are not r15.
+against an older source. Those refs are still published. They are not r16.
 
 | | |
 |---|---|

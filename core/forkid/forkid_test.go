@@ -133,8 +133,10 @@ func TestCreation(t *testing.T) {
 				{123, 1762365719, ID{Hash: checksumToBytes(0xb222ce75), Next: 1762365720}}, // Last Osaka block
 				{123, 1762365720, ID{Hash: checksumToBytes(0x0c9e2f67), Next: 1762955544}}, // First BPO1 block
 				{123, 1762955543, ID{Hash: checksumToBytes(0x0c9e2f67), Next: 1762955544}}, // Last BPO1 block
-				{123, 1762955544, ID{Hash: checksumToBytes(0x425235a4), Next: 0}},          // First BPO2 block (last scheduled fork)
-				{123, 2000000000, ID{Hash: checksumToBytes(0x425235a4), Next: 0}},          // Future BPO2 block
+				{123, 1762955544, ID{Hash: checksumToBytes(0x425235a4), Next: 1797361944}}, // First BPO2 block
+				{123, 1797361943, ID{Hash: checksumToBytes(0x425235a4), Next: 1797361944}}, // Last BPO2 block
+				{123, 1797361944, ID{Hash: checksumToBytes(0x7c9561e7), Next: 0}},          // First Amsterdam block
+				{123, 2000000000, ID{Hash: checksumToBytes(0x7c9561e7), Next: 0}},          // Future Amsterdam block
 			},
 		},
 	}

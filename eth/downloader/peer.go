@@ -154,7 +154,7 @@ type Peer interface {
 	RequestHeadersByNumber(uint64, int, int, bool, chan *eth.Response) (*eth.Request, error)
 
 	RequestBodies([]common.Hash, chan *eth.Response) (*eth.Request, error)
-	RequestReceipts([]common.Hash, []uint64, []uint64, chan *eth.Response) (*eth.Request, error)
+	RequestReceipts([]common.Hash, []uint64, []uint64, []uint64, chan *eth.Response) (*eth.Request, error)
 	RequestBALs([]common.Hash, chan *eth.Response) (*eth.Request, error)
 
 	// RequestNodeData sends a GetNodeData request. Used only on the XDPOS2

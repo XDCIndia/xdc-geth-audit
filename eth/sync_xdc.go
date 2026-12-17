@@ -6282,10 +6282,12 @@ func (s *xdcSyncer) fetchReceiptsBatch(peer *eth.Peer, headers []*types.Header) 
 		return result
 	}
 	hashes := make([]common.Hash, len(headers))
+	numbers := make([]uint64, len(headers))
 	gasUsed := make([]uint64, len(headers))
 	timestamps := make([]uint64, len(headers))
 	for i, h := range headers {
 		hashes[i] = h.Hash()
+		numbers[i] = h.Number.Uint64()
 		gasUsed[i] = h.GasUsed
 		timestamps[i] = h.Time
 	}
@@ -6300,7 +6302,7 @@ func (s *xdcSyncer) fetchReceiptsBatch(peer *eth.Peer, headers []*types.Header) 
 	default:
 	}
 	// Send the request; nil sink — the response arrives via XDCReceiptResp.
-	req, err := peer.RequestReceipts(hashes, gasUsed, timestamps, nil)
+	req, err := peer.RequestReceipts(hashes, numbers, gasUsed, timestamps, nil)
 	if err != nil {
 		log.Debug("xdcSyncer.fetchReceiptsBatch: request failed", "count", len(hashes), "err", err)
 		return nil
@@ -6366,15 +6368,17 @@ func (s *xdcSyncer) fetchReceiptsRequestID(peer *eth.Peer, headers []*types.Head
 		return nil, nil
 	}
 	hashes := make([]common.Hash, len(headers))
+	numbers := make([]uint64, len(headers))
 	gasUsed := make([]uint64, len(headers))
 	timestamps := make([]uint64, len(headers))
 	for i, h := range headers {
 		hashes[i] = h.Hash()
+		numbers[i] = h.Number.Uint64()
 		gasUsed[i] = h.GasUsed
 		timestamps[i] = h.Time
 	}
 	sink := make(chan *eth.Response, 1)
-	req, err := peer.RequestReceipts(hashes, gasUsed, timestamps, sink)
+	req, err := peer.RequestReceipts(hashes, numbers, gasUsed, timestamps, sink)
 	if err != nil {
 		log.Debug("xdcSyncer.fetchReceiptsRequestID: request failed", "count", len(hashes), "err", err)
 		return nil, nil

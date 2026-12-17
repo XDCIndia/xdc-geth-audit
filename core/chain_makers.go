@@ -34,6 +34,7 @@ import (
 	"github.com/ethereum/go-ethereum/ethdb"
 	"github.com/ethereum/go-ethereum/params"
 	"github.com/ethereum/go-ethereum/triedb"
+	"github.com/ethereum/go-ethereum/triedb/pathdb"
 	"github.com/holiman/uint256"
 )
 
@@ -125,13 +126,6 @@ func (b *BlockGen) addTx(bc *BlockChain, vmConfig vm.Config, tx *types.Transacti
 	}
 	b.header.GasUsed = b.gasPool.Used()
 
-	// Merge the tx-local access event into the "block-local" one, in order to collect
-	// all values, so that the witness can be built.
-	// XDC: evm.AccessEvents is nil on UBT chains that use EnableUBTAtGenesis rather than
-	// IsEIP4762, because the EVM only initialises AccessEvents when IsEIP4762 is true.
-	if b.statedb.Database().Type().Is(state.TypeUBT) && evm.AccessEvents != nil {
-		b.statedb.AccessEvents().Merge(evm.AccessEvents)
-	}
 	b.txs = append(b.txs, tx)
 	b.receipts = append(b.receipts, receipt)
 	if b.header.BlobGasUsed != nil {
@@ -389,7 +383,7 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 		if config.DAOForkSupport && config.DAOForkBlock != nil && config.DAOForkBlock.Cmp(b.header.Number) == 0 {
 			misc.ApplyDAOHardFork(statedb)
 		}
-		if config.IsPrague(b.header.Number, b.header.Time) || config.IsUBT(b.header.Number, b.header.Time) {
+		if config.IsPrague(b.header.Number, b.header.Time) {
 			// EIP-2935
 			blockContext := NewEVMBlockContext(b.header, cm, &b.header.Coinbase)
 			blockContext.Random = &common.Hash{} // enable post-merge instruction set
@@ -460,12 +454,10 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 	}
 
 	// Forcibly use hash-based state scheme for retaining all nodes in disk.
-	// XDC: IsUBT is stubbed to always return false on this fork. Also check
-	// EnableUBTAtGenesis for non-XDC test chains that opted into binary-trie
-	// genesis; the !IsXDC() guard keeps this path off for all XDC chains.
+	// The partitioned binary tree is path-scheme only.
 	var triedbConfig = triedb.HashDefaults
-	if config.IsUBT(config.ChainID, 0) || (config.EnableUBTAtGenesis && !config.IsXDC()) {
-		triedbConfig = triedb.UBTDefaults
+	if config.IsPBT(parent.Number(), parent.Time()) {
+		triedbConfig = &triedb.Config{PathDB: pathdb.Defaults, IsPBT: true}
 	}
 	triedb := triedb.NewDatabase(db, triedbConfig)
 	defer triedb.Close()
@@ -513,13 +505,8 @@ func GenerateChain(config *params.ChainConfig, parent *types.Block, engine conse
 func GenerateChainWithGenesis(genesis *Genesis, engine consensus.Engine, n int, gen func(int, *BlockGen)) (ethdb.Database, []*types.Block, []types.Receipts) {
 	db := rawdb.NewMemoryDatabase()
 	var triedbConfig *triedb.Config = triedb.HashDefaults
-	// XDC: IsUBT is stubbed to always return false on this fork because XDC chains
-	// do not activate UBT. Fall back to EnableUBTAtGenesis for non-XDC test chains
-	// that explicitly request a binary-trie genesis (e.g. bintrie_witness_test.go)
-	// so they use the same UBTDefaults that NewBlockChain selects, keeping the two
-	// genesis state roots in sync. The !IsXDC() guard keeps XDC chains on MPT.
-	if genesis.Config != nil && (genesis.Config.IsUBT(genesis.Config.ChainID, 0) || (genesis.Config.EnableUBTAtGenesis && !genesis.Config.IsXDC())) {
-		triedbConfig = triedb.UBTDefaults
+	if genesis.IsPBT() {
+		triedbConfig = &triedb.Config{PathDB: pathdb.Defaults, IsPBT: true}
 	}
 	genesisTriedb := triedb.NewDatabase(db, triedbConfig)
 	block, err := genesis.Commit(db, genesisTriedb, nil)

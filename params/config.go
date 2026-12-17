@@ -1772,6 +1772,7 @@ var (
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
+		EIP170Block:             big.NewInt(0),
 		ByzantiumBlock:          big.NewInt(0),
 		ConstantinopleBlock:     big.NewInt(0),
 		PetersburgBlock:         big.NewInt(0),
@@ -1799,6 +1800,7 @@ var (
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
+		EIP170Block:             big.NewInt(0),
 		ByzantiumBlock:          big.NewInt(0),
 		ConstantinopleBlock:     big.NewInt(0),
 		PetersburgBlock:         big.NewInt(0),
@@ -1830,6 +1832,7 @@ var (
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
+		EIP170Block:             big.NewInt(0),
 		ByzantiumBlock:          big.NewInt(0),
 		ConstantinopleBlock:     big.NewInt(0),
 		PetersburgBlock:         big.NewInt(0),
@@ -1861,6 +1864,7 @@ var (
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
+		EIP170Block:             big.NewInt(0),
 		ByzantiumBlock:          big.NewInt(0),
 		ConstantinopleBlock:     big.NewInt(0),
 		PetersburgBlock:         big.NewInt(0),
@@ -1892,6 +1896,7 @@ var (
 		EIP150Block:             big.NewInt(0),
 		EIP155Block:             big.NewInt(0),
 		EIP158Block:             big.NewInt(0),
+		EIP170Block:             big.NewInt(0),
 		ByzantiumBlock:          big.NewInt(0),
 		ConstantinopleBlock:     big.NewInt(0),
 		PetersburgBlock:         big.NewInt(0),
@@ -1927,6 +1932,7 @@ var (
 		EIP150Block:             nil,
 		EIP155Block:             nil,
 		EIP158Block:             nil,
+		EIP170Block:             nil,
 		ByzantiumBlock:          nil,
 		ConstantinopleBlock:     nil,
 		PetersburgBlock:         nil,
@@ -2022,6 +2028,13 @@ type ChainConfig struct {
 	EIP155Block *big.Int `json:"eip155Block,omitempty"` // EIP155 HF block
 	EIP158Block *big.Int `json:"eip158Block,omitempty"` // EIP158 HF block
 
+	// EIP170Block and EIP170Time schedule EIP-170 (contract code size limit)
+	// by block number or timestamp. They are mutually exclusive; EIP170Time
+	// takes precedence. On Ethereum this coincides with EIP158Block. If neither
+	// is set, EIP-170 activates with EIP158Block (legacy configs).
+	EIP170Block *big.Int `json:"eip170Block,omitempty"`
+	EIP170Time  *uint64  `json:"eip170Time,omitempty"`
+
 	ByzantiumBlock      *big.Int `json:"byzantiumBlock,omitempty"`      // Byzantium switch block (nil = no fork, 0 = already on byzantium)
 	ConstantinopleBlock *big.Int `json:"constantinopleBlock,omitempty"` // Constantinople switch block (nil = no fork, 0 = already activated)
 	PetersburgBlock     *big.Int `json:"petersburgBlock,omitempty"`     // Petersburg switch block (nil = same as Constantinople)
@@ -2114,8 +2127,8 @@ type ChainConfig struct {
 	AmsterdamTime *uint64 `json:"amsterdamTime,omitempty"` // Amsterdam switch time (nil = no fork, 0 = already on amsterdam)
 	VerkleTime    *uint64 `json:"verkleTime,omitempty"`    // Verkle switch time (nil = no fork, 0 = already on verkle)
 	BogotaTime    *uint64 `json:"bogotaTime,omitempty"`    // Bogota switch time (nil = no fork, 0 = already on bogota)
-	// Note: UBTTime is declared further below (kept as an always-false XDC
-	// stub alongside IsUBT/IsUBTGenesis) — not duplicated here.
+
+	PBTTime *uint64 `json:"binaryTrieTime,omitempty"` // EIP-8297 partitioned binary tree switch time (nil = no fork, 0 = already on the tree)
 
 	// TerminalTotalDifficulty is the amount of total difficulty reached by
 	// the network that triggers the consensus upgrade.
@@ -2803,6 +2816,12 @@ func (c *ChainConfig) String() string {
 	if c.MergeNetsplitBlock != nil {
 		result += fmt.Sprintf(", MergeNetsplitBlock: %v", c.MergeNetsplitBlock)
 	}
+	if c.EIP170Block != nil {
+		result += fmt.Sprintf(", EIP170Block: %v", c.EIP170Block)
+	}
+	if c.EIP170Time != nil {
+		result += fmt.Sprintf(", EIP170Time: %v", *c.EIP170Time)
+	}
 
 	// Add timestamp-based forks
 	if c.ShanghaiTime != nil {
@@ -2846,6 +2865,9 @@ func (c *ChainConfig) String() string {
 	}
 	if c.BogotaTime != nil {
 		result += fmt.Sprintf(", BogotaTime: %v", *c.BogotaTime)
+	}
+	if c.PBTTime != nil {
+		result += fmt.Sprintf(", PBTTime: %v", *c.PBTTime)
 	}
 	result += "}"
 	return result
@@ -2952,6 +2974,9 @@ func (c *ChainConfig) Description() string {
 	if c.VerkleTime != nil {
 		banner += fmt.Sprintf(" - Verkle:                      @%-10v\n", *c.VerkleTime)
 	}
+	if c.PBTTime != nil {
+		banner += fmt.Sprintf(" - PBT:                         @%-10v\n", *c.PBTTime)
+	}
 	banner += fmt.Sprintf("\nAll fork specifications can be found at https://ethereum.github.io/execution-specs/src/ethereum/forks/\n")
 	return banner
 }
@@ -3009,6 +3034,26 @@ func (c *ChainConfig) IsEIP155(num *big.Int) bool {
 // IsEIP158 returns whether num is either equal to the EIP158 fork block or greater.
 func (c *ChainConfig) IsEIP158(num *big.Int) bool {
 	return isBlockForked(c.EIP158Block, num)
+}
+
+// IsEIP170 returns whether EIP-170 is active at the given block and time,
+// with EIP170Time taking precedence over EIP170Block.
+func (c *ChainConfig) IsEIP170(num *big.Int, time uint64) bool {
+	block, timestamp := c.eip170Schedule()
+	if timestamp != nil {
+		return isTimestampForked(timestamp, time)
+	}
+	return isBlockForked(block, num)
+}
+
+// eip170Schedule returns the effective EIP-170 activation. Chain configs that
+// predate eip170Block/eip170Time, such as those persisted in the database by
+// older versions, activate EIP-170 together with EIP-158.
+func (c *ChainConfig) eip170Schedule() (*big.Int, *uint64) {
+	if c.EIP170Block == nil && c.EIP170Time == nil {
+		return c.EIP158Block, nil
+	}
+	return c.EIP170Block, c.EIP170Time
 }
 
 // IsByzantium returns whether num is either equal to the Byzantium fork block or greater.
@@ -3499,6 +3544,12 @@ func (c *ChainConfig) IsTIPXDCXReceiver(num *big.Int) bool {
 		!isBlockForked(xdcTIPBlock(c, func(c *ChainConfig) *big.Int { return c.TIPXDCXReceiverDisableBlock }, common.TIPXDCXReceiverDisable), num)
 }
 
+// IsPBT returns whether time is either equal to the EIP-8297 partitioned binary
+// tree fork time or greater.
+func (c *ChainConfig) IsPBT(num *big.Int, time uint64) bool {
+	return c.IsLondon(num) && isTimestampForked(c.PBTTime, time)
+}
+
 // CheckCompatible checks whether scheduled fork transitions have been imported
 // with a mismatching chain configuration.
 func (c *ChainConfig) CheckCompatible(newcfg *ChainConfig, height uint64, time uint64) *ConfigCompatError {
@@ -3540,6 +3591,7 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
 		{name: "eip150Block", block: c.EIP150Block},
 		{name: "eip155Block", block: c.EIP155Block},
 		{name: "eip158Block", block: c.EIP158Block},
+		{name: "eip170Block", block: c.EIP170Block, timestamp: c.EIP170Time, optional: true},
 		{name: "byzantiumBlock", block: c.ByzantiumBlock},
 		{name: "constantinopleBlock", block: c.ConstantinopleBlock},
 		{name: "petersburgBlock", block: c.PetersburgBlock},
@@ -3596,6 +3648,12 @@ func (c *ChainConfig) CheckConfigForkOrder() error {
 		if !cur.optional || (cur.block != nil || cur.timestamp != nil) {
 			lastFork = cur
 		}
+	}
+	if c.EIP170Block != nil && c.EIP170Time != nil {
+		return fmt.Errorf("unsupported fork configuration: eip170Block %v and eip170Time %v are mutually exclusive", c.EIP170Block, *c.EIP170Time)
+	}
+	if c.EIP170Block == nil && c.EIP170Time == nil && c.EIP158Block != nil {
+		log.Warn("Chain config does not set eip170Block/eip170Time; EIP-170 activation implicitly follows eip158Block. This fallback is deprecated, please set eip170Block/eip170Time explicitly")
 	}
 
 	// XDC chains gate Cancun/Prague/Osaka/Amsterdam by block number rather than
@@ -3737,6 +3795,14 @@ func (c *ChainConfig) checkCompatible(newcfg *ChainConfig, headNumber *big.Int, 
 	}
 	if isForkBlockIncompatible(c.ParoleDedupBlock, newcfg.ParoleDedupBlock, headNumber) {
 		return newBlockCompatError("ParoleDedup fork block", c.ParoleDedupBlock, newcfg.ParoleDedupBlock)
+	}
+	storedEIP170Block, storedEIP170Time := c.eip170Schedule()
+	newEIP170Block, newEIP170Time := newcfg.eip170Schedule()
+	if isForkBlockIncompatible(storedEIP170Block, newEIP170Block, headNumber) {
+		return newBlockCompatError("EIP-170 fork block", storedEIP170Block, newEIP170Block)
+	}
+	if isForkTimestampIncompatible(storedEIP170Time, newEIP170Time, headTimestamp) {
+		return newTimestampCompatError("EIP-170 fork timestamp", storedEIP170Time, newEIP170Time)
 	}
 	if isForkTimestampIncompatible(c.ShanghaiTime, newcfg.ShanghaiTime, headTimestamp) {
 		return newTimestampCompatError("Shanghai fork timestamp", c.ShanghaiTime, newcfg.ShanghaiTime)
@@ -4040,8 +4106,11 @@ func (err *ConfigCompatError) Error() string {
 // Rules is a one time interface meaning that it shouldn't be used in between transition
 // phases.
 type Rules struct {
-	IsHomestead, IsEIP150, IsEIP155, IsEIP158               bool
-	IsEIP2929, IsEIP4762                                    bool
+	IsHomestead, IsEIP150, IsEIP155, IsEIP158 bool
+	IsEIP170, IsEIP2929                       bool
+	// IsEIP4762 gates EIP-4762 (verkle/UBT witness gas). XDC mainnet/Apothem:
+	// never active (IsUBT=false, IsVerkle=false). Kept for test-chain compat.
+	IsEIP4762                                               bool
 	IsByzantium, IsConstantinople, IsPetersburg, IsIstanbul bool
 	IsBerlin, IsLondon                                      bool
 	IsMerge, IsShanghai, IsCancun, IsPrague, IsOsaka        bool
@@ -4161,6 +4230,7 @@ func (c *ChainConfig) Rules(num *big.Int, isMerge bool, timestamp uint64) Rules 
 		IsBogota:           isMerge && c.IsBogota(num, timestamp),
 		IsUBT:              isUBT, // XDC mainnet/Apothem: UBTTime=nil → false; test chains with UBTTime activate UBT rules
 		IsXDCxMinerDisable: c.IsXDC() && c.IsTIPXDCXMiner(num),
+		IsEIP170:           c.IsEIP170(num, timestamp),
 	}
 }
 

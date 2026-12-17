@@ -286,6 +286,14 @@ func (miner *Miner) generateWork(ctx context.Context, genParam *generateParams, 
 	if dbErr := work.state.Error(); dbErr != nil {
 		return &newPayloadResult{err: fmt.Errorf("%w: %v", errStateReadFailure, dbErr)}
 	}
+	// The receipts were made before the block hash was known (see applyTransaction).
+	hash := block.Hash()
+	for _, receipt := range work.receipts {
+		receipt.BlockHash = hash
+		for _, l := range receipt.Logs {
+			l.BlockHash = hash
+		}
+	}
 	return &newPayloadResult{
 		block:       block,
 		fees:        totalFees(block, work.receipts),

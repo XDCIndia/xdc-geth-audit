@@ -114,11 +114,8 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 			return err
 		}
 	}
-	if rules.IsOsaka && !rules.IsAmsterdam && tx.Gas() > params.MaxTxGas {
-		return fmt.Errorf("%w (cap: %d, tx: %d)", core.ErrGasLimitTooHigh, params.MaxTxGas, tx.Gas())
-	}
-	if rules.IsAmsterdam && tx.Gas() > params.MaxTxTotalGas {
-		return fmt.Errorf("%w (cap: %d, tx: %d)", core.ErrGasLimitTooHigh, params.MaxTxTotalGas, tx.Gas())
+	if err := core.CheckGasLimitCap(tx.Gas(), rules); err != nil {
+		return err
 	}
 	// Transactions can't be negative. This may never happen using RLP decoded
 	// transactions but may occur for transactions created using the RPC.
@@ -230,8 +227,8 @@ func ValidateTransaction(tx *types.Transaction, head *types.Header, signer types
 		return validateBlobSidecar(tx, head, opts)
 	}
 	if tx.Type() == types.SetCodeTxType {
-		if len(tx.SetCodeAuthorizations()) == 0 {
-			return errors.New("set code tx must have at least one authorization tuple")
+		if err := core.CheckSetCodeTx(tx.To(), tx.SetCodeAuthorizations()); err != nil {
+			return err
 		}
 	}
 	return nil
@@ -248,7 +245,14 @@ func validateBlobSidecar(tx *types.Transaction, head *types.Header, opts *Valida
 	if sidecar == nil {
 		return errors.New("missing sidecar in blob transaction")
 	}
+	// Reject a blob transaction without any blob versioned hashes. It carries no
+	// data at all, and all the consistency checks below would pass vacuously.
+	// Note the blobs themselves are not checked here, they are not relayed on
+	// eth/72 and only the commitments are guaranteed to be present.
 	hashes := tx.BlobHashes()
+	if len(hashes) == 0 {
+		return errors.New("blobless blob transaction")
+	}
 	if err := sidecar.ValidateBlobCommitmentHashes(hashes); err != nil {
 		return err
 	}

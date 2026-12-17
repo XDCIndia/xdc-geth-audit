@@ -112,7 +112,7 @@ func TestFeeOwnerReadPoint(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			res, err := NewStateProcessor(f.bc).Process(context.Background(), f.block, statedb, nil, nil, vm.Config{}, nil)
+			res, err := NewStateProcessor(f.bc).Process(context.Background(), f.block, statedb, nil, nil, vm.Config{}, nil, nil)
 			if err != nil {
 				t.Fatal(err)
 			}

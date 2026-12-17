@@ -58,7 +58,7 @@ func hunt11Process(t *testing.T, to common.Address, gasPrice, value *big.Int) er
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = NewStateProcessor(bc).Process(context.Background(), block, statedb, nil, nil, vm.Config{}, nil)
+	_, err = NewStateProcessor(bc).Process(context.Background(), block, statedb, nil, nil, vm.Config{}, nil, nil)
 	return err
 }
 
