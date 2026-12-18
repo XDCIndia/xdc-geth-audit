@@ -95,10 +95,6 @@ web3._extend({
 			inputFormatter: [null, web3._extend.formatters.inputBlockNumberFormatter, web3._extend.formatters.inputBlockNumberFormatter]
 		}),
 		new web3._extend.Method({
-			name: 'getPqSchedule',
-			call: 'XDPoS_getPqSchedule'
-		}),
-		new web3._extend.Method({
 			name: 'propose',
 			call: 'XDPoS_propose',
 			params: 2
