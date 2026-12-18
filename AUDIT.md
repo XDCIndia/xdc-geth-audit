@@ -13,7 +13,12 @@ incident when "corrected".
 
 ## Provenance
 
-This `main` cut is **r19**: r18 plus three work commits, all applied cleanly:
+This `main` cut is **r20**: r19 plus one audit-only change with no work commit. The
+console (`internal/web3ext/web3ext_xdc.go`) no longer lists `XDPoS_getPqSchedule`. The
+method comes from the post-quantum lab commits, which this tree leaves out, so the console
+entry called a method that does not exist here. Work `main` keeps both.
+
+r19 is r18 plus three work commits, all applied cleanly:
 
 - `a59ef771bba8f596a151a7d7e8fe33cd9fd0622f` (work PR #2394, refs #2351). When the TD
   backfill finds no total difficulty at its anchor block, it seeds the genesis TD again
